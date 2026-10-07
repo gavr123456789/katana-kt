@@ -115,6 +115,7 @@ kotlin {
         jvmMain.dependencies {
             implementation(compose.desktop.currentOs)
             implementation(libs.kotlinx.coroutinesSwing)
+            implementation(libs.directory.watcher)
             implementation("com.googlecode.soundlibs:mp3spi:1.9.5.4")
             implementation("com.googlecode.soundlibs:vorbisspi:1.0.3.3")
         }

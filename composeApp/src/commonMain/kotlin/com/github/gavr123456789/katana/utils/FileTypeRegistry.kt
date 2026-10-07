@@ -38,13 +38,13 @@ object FileTypeRegistry {
         "txt", "md", "markdown", "gd", "gdshader", "json", "yaml", "yml", "csv", "xml",
         "toml", "ini", "cfg", "sh", "py", "js", "ts", "css", "html",
         // Existing Compose text/editor formats.
-        "log", "kt", "kts", "java", "cpp", "c", "h", "swift", "gradle", "properties"
+        "log", "kt", "kts", "java", "cpp", "c", "h", "swift", "gradle", "properties", "fb2"
     )
     private val imagePreviewExtensions = setOf(
         "png", "jpg", "jpeg", "gif", "webp", "bmp", "tiff", "svg"
     )
     private val audioPreviewExtensions = setOf("mp3", "wav", "ogg")
-    private val documentExtensions = setOf("txt", "md", "markdown", "doc", "docx", "odt", "rtf")
+    private val documentExtensions = setOf("txt", "md", "markdown", "doc", "docx", "odt", "rtf", "fb2")
 
     private val imageIconExtensions = imagePreviewExtensions
     private val audioIconExtensions = audioPreviewExtensions + setOf("flac", "m4a", "aac")
@@ -64,7 +64,7 @@ object FileTypeRegistry {
     private val movieGroupExtensions = videoExtensions
     private val musicGroupExtensions = audioIconExtensions
     private val pdfGroupExtensions = pdfExtensions
-    private val documentGroupExtensions = setOf("doc", "docx", "txt", "md", "markdown", "log", "rtf", "odt")
+    private val documentGroupExtensions = setOf("doc", "docx", "txt", "md", "markdown", "log", "rtf", "odt", "fb2")
     private val spreadsheetGroupExtensions = spreadsheetExtensions
     private val presentationGroupExtensions = presentationExtensions
     private val archiveGroupExtensions = archiveExtensions
@@ -164,6 +164,8 @@ object FileTypeRegistry {
     fun isMedia(path: String): Boolean = categoryForPath(path) in MEDIA_CATEGORIES
 
     fun isText(path: String): Boolean = categoryForPath(path) == FileCategory.TEXT
+
+    fun isFb2(path: String): Boolean = extension(path) == "fb2"
 
     fun isMarkdown(path: String): Boolean = extension(path) in MARKDOWN_EXTENSIONS
 

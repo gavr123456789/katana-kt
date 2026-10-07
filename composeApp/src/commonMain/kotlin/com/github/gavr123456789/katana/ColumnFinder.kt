@@ -1084,7 +1084,7 @@ fun ColumnFinder(
                     selectedFiles = emptySet()
                     selectionAnchor = null
                     isActionBarVisible = false
-                    requestKeyboardFocusInActiveDirectory(focusFirstItem = true)
+                    requestKeyboardFocusInActiveDirectory(focusFirstItem = false)
                 }
             }
         }
@@ -1094,8 +1094,12 @@ fun ColumnFinder(
         requestDeletePaths(selectedFiles.toList())
     }
 
+    val extractableSelectedArchives = selectedFiles.filter {
+        FileTypeRegistry.isExtractableArchive(it) && !fileSystemProvider.isDirectory(it)
+    }
+
     val extractSelectedArchives: () -> Unit = {
-        val sources = selectedFiles.toList()
+        val sources = extractableSelectedArchives
         if (sources.isNotEmpty()) {
             coroutineScope.launch {
                 val result = withContext(Dispatchers.Default) {
@@ -1241,9 +1245,7 @@ fun ColumnFinder(
                 onMove = { startTransfer(FileOperation.MOVE) },
                 onDelete = requestDeleteSelected,
                 showExtract = fileOperationService.supportsArchiveExtraction &&
-                    selectedFiles.isNotEmpty() && selectedFiles.all {
-                        FileTypeRegistry.isExtractableArchive(it) && !fileSystemProvider.isDirectory(it)
-                    },
+                    extractableSelectedArchives.isNotEmpty(),
                 onExtract = extractSelectedArchives,
                 canToggleFavorites = selectedFiles.isNotEmpty() && selectedFiles.all { fileSystemProvider.isDirectory(it) },
                 allSelectedAreFavorites = selectedFiles.isNotEmpty() &&

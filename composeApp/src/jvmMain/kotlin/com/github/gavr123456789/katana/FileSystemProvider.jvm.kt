@@ -3,13 +3,16 @@ package com.github.gavr123456789.katana
 import com.github.gavr123456789.katana.models.FileSystemItem
 import com.github.gavr123456789.katana.models.MountedVolume
 import com.github.gavr123456789.katana.utils.getFileName
+import io.methvin.watcher.DirectoryChangeEvent
+import io.methvin.watcher.DirectoryWatcher
+import io.methvin.watcher.visitor.FileTreeVisitor
 import java.io.File
 import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.ClosedWatchServiceException
+import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
-import java.nio.file.ClosedWatchServiceException
-import java.nio.file.FileSystems
 import java.nio.file.StandardWatchEventKinds.ENTRY_CREATE
 import java.nio.file.StandardWatchEventKinds.ENTRY_DELETE
 import java.nio.file.StandardWatchEventKinds.ENTRY_MODIFY
@@ -166,71 +169,61 @@ actual class FileSystemProvider {
     }.getOrDefault(emptyList())
 
     actual fun watchDirectories(paths: Set<String>, onChanged: (String) -> Unit): () -> Unit {
-        val watchService = try {
-            FileSystems.getDefault().newWatchService()
-        } catch (_: Exception) {
-            return {}
-        }
-        val directories = mutableMapOf<WatchKey, String>()
-        paths.forEach { rawPath ->
-            val directory = try { Path.of(rawPath).toAbsolutePath().normalize() } catch (_: Exception) {
-                return@forEach
-            }
-            if (!Files.isDirectory(directory)) return@forEach
-            try {
-                val key = directory.register(
-                    watchService,
-                    ENTRY_CREATE,
-                    ENTRY_DELETE,
-                    ENTRY_MODIFY
-                )
-                directories[key] = directory.toString()
-            } catch (_: Exception) {
-                // A missing or inaccessible directory cannot be watched.
-            }
-        }
-        if (directories.isEmpty()) {
-            watchService.close()
-            return {}
-        }
+        val directories = paths.mapNotNull { rawPath ->
+            runCatching { Path.of(rawPath).toAbsolutePath().normalize() }
+                .getOrNull()
+                ?.takeIf { Files.isDirectory(it) }
+        }.distinct()
+        if (directories.isEmpty()) return {}
+        if (!isMacOS()) return watchWithJdkWatchService(directories, onChanged)
 
-        val stopped = AtomicBoolean(false)
-        val thread = Thread({
-            try {
-                while (!stopped.get()) {
-                    val key = watchService.take()
-                    val directory = directories[key]
-                    val changed = key.pollEvents().any { event ->
-                        event.kind() == OVERFLOW ||
-                            event.kind() == ENTRY_CREATE ||
-                            event.kind() == ENTRY_DELETE ||
-                            event.kind() == ENTRY_MODIFY
-                    }
-                    if (changed && directory != null) {
-                        try {
-                            onChanged(directory)
-                        } catch (_: Exception) {
-                            // Observer failures must not terminate the watcher thread.
+        val openDirectoryPaths = directories
+            .mapTo(linkedSetOf()) { normalizeDirectoryListingPath(it.toString()) }
+        val watchRoots = directories.filter { directory ->
+            directories.none { parent -> parent != directory && directory.startsWith(parent) }
+        }
+        val watcher = try {
+            DirectoryWatcher.builder()
+                .paths(watchRoots)
+                .fileHashing(false)
+                .fileTreeVisitor(OpenDirectoryTreeVisitor)
+                .listener { event ->
+                    if (event.eventType() == DirectoryChangeEvent.EventType.OVERFLOW) {
+                        openDirectoryPaths.forEach(onChanged)
+                    } else {
+                        event.path()?.toAbsolutePath()?.normalize()?.let { changedPath ->
+                            val changed = normalizeDirectoryListingPath(changedPath.toString())
+                            val parent = changedPath.parent
+                                ?.let { normalizeDirectoryListingPath(it.toString()) }
+                            when {
+                                parent != null && parent in openDirectoryPaths -> onChanged(parent)
+                                changed in openDirectoryPaths -> onChanged(changed)
+                            }
                         }
                     }
-                    if (!key.reset()) directories.remove(key)
-                    if (directories.isEmpty()) break
                 }
-            } catch (_: ClosedWatchServiceException) {
-                // Normal watcher shutdown.
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-            }
-        }, "Katana-directory-watch")
-        thread.isDaemon = true
-        thread.start()
-
-        return {
-            if (stopped.compareAndSet(false, true)) {
-                watchService.close()
-                thread.interrupt()
-            }
+                .build()
+        } catch (_: Exception) {
+            return watchWithJdkWatchService(directories, onChanged)
+        } catch (_: LinkageError) {
+            return watchWithJdkWatchService(directories, onChanged)
         }
+
+        val watchTask = try {
+            watcher.watchAsync()
+        } catch (_: Exception) {
+            runCatching { watcher.close() }
+            return watchWithJdkWatchService(directories, onChanged)
+        } catch (_: LinkageError) {
+            runCatching { watcher.close() }
+            return watchWithJdkWatchService(directories, onChanged)
+        }
+        if (watchTask.isCompletedExceptionally) {
+            runCatching { watcher.close() }
+            return watchWithJdkWatchService(directories, onChanged)
+        }
+
+        return { runCatching { watcher.close() } }
     }
 
     private fun moveAtomically(source: Path, destination: Path) {
@@ -284,4 +277,67 @@ actual class FileSystemProvider {
     private fun isWindows(): Boolean = System.getProperty("os.name").orEmpty().contains("win", ignoreCase = true)
 
     private fun isMacOS(): Boolean = System.getProperty("os.name").orEmpty().contains("mac", ignoreCase = true)
+}
+
+private fun watchWithJdkWatchService(
+    paths: List<Path>,
+    onChanged: (String) -> Unit
+): () -> Unit {
+    val watchService = runCatching { FileSystems.getDefault().newWatchService() }.getOrNull() ?: return {}
+    val directories = mutableMapOf<WatchKey, String>()
+    paths.forEach { directory ->
+        runCatching {
+            val key = directory.register(watchService, ENTRY_CREATE, ENTRY_DELETE, ENTRY_MODIFY)
+            directories[key] = normalizeDirectoryListingPath(directory.toString())
+        }
+    }
+    if (directories.isEmpty()) {
+        runCatching { watchService.close() }
+        return {}
+    }
+
+    val stopped = AtomicBoolean(false)
+    val thread = Thread({
+        try {
+            while (!stopped.get()) {
+                val key = watchService.take()
+                val directory = directories[key]
+                val changed = key.pollEvents().any { event ->
+                    event.kind() == OVERFLOW ||
+                        event.kind() == ENTRY_CREATE ||
+                        event.kind() == ENTRY_DELETE ||
+                        event.kind() == ENTRY_MODIFY
+                }
+                if (changed && directory != null) runCatching { onChanged(directory) }
+                if (!key.reset()) directories.remove(key)
+                if (directories.isEmpty()) break
+            }
+        } catch (_: ClosedWatchServiceException) {
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+    }, "Katana-directory-watch")
+    thread.isDaemon = true
+    thread.start()
+
+    return {
+        if (stopped.compareAndSet(false, true)) {
+            runCatching { watchService.close() }
+            thread.interrupt()
+        }
+    }
+}
+
+private object OpenDirectoryTreeVisitor : FileTreeVisitor {
+    override fun recursiveVisitFiles(
+        file: Path,
+        onDirectory: FileTreeVisitor.Callback,
+        onFile: FileTreeVisitor.Callback
+    ) {
+        if (Files.isDirectory(file)) {
+            onDirectory.call(file)
+        } else if (Files.exists(file)) {
+            onFile.call(file)
+        }
+    }
 }
