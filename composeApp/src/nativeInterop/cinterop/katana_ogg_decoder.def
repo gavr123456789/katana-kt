@@ -1,0 +1,2 @@
+headers = katana_ogg_decoder.h
+package = com.github.gavr123456789.katana.ogg

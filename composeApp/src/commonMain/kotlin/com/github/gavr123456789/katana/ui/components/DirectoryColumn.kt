@@ -1,0 +1,939 @@
+package com.github.gavr123456789.katana.ui.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.utf16CodePoint
+import androidx.compose.ui.input.pointer.*
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import com.github.gavr123456789.katana.models.navigationTreeIndexForKey
+import com.github.gavr123456789.katana.models.FileKeyboardCommand
+import com.github.gavr123456789.katana.models.fileKeyboardCommand
+import com.github.gavr123456789.katana.models.selectAllPaths
+import com.github.gavr123456789.katana.models.ColumnData
+import com.github.gavr123456789.katana.models.DirectoryKeyboardTarget
+import com.github.gavr123456789.katana.models.directoryGroupingLayout
+import com.github.gavr123456789.katana.models.nextDirectoryKeyboardTarget
+import com.github.gavr123456789.katana.models.firstFocusableDirectoryItemIndex
+import com.github.gavr123456789.katana.models.toggleCollapsedDirectoryGroup
+import com.github.gavr123456789.katana.models.isToggleAllDirectoryGroupsShortcut
+import com.github.gavr123456789.katana.models.toggleAllCollapsedDirectoryGroups
+import com.github.gavr123456789.katana.models.FileSystemItem
+import com.github.gavr123456789.katana.models.SortType
+import com.github.gavr123456789.katana.utils.getFileIcon
+import com.github.gavr123456789.katana.utils.getFileName
+import com.github.gavr123456789.katana.ui.UiDimensions
+
+private data class DirectoryDisplayItem(
+    val sourceIndex: Int,
+    val item: FileSystemItem
+)
+
+private fun printableCharacter(event: KeyEvent): String? {
+    if (event.type != KeyEventType.KeyDown || event.isCtrlPressed || event.isMetaPressed) return null
+    if (event.key == Key.Spacebar ||
+        event.key == Key.DirectionLeft ||
+        event.key == Key.DirectionRight ||
+        event.key == Key.DirectionUp ||
+        event.key == Key.DirectionDown
+    ) return null
+    val codePoint = event.utf16CodePoint
+    if (codePoint < 0x20 || codePoint > 0x10FFFF || codePoint in 0x7F..0x9F) return null
+
+    return if (codePoint <= 0xFFFF) {
+        codePoint.toChar().toString()
+    } else {
+        val adjustedCodePoint = codePoint - 0x10000
+        val highSurrogate = ((adjustedCodePoint shr 10) + 0xD800).toChar()
+        val lowSurrogate = ((adjustedCodePoint and 0x3FF) + 0xDC00).toChar()
+        "$highSurrogate$lowSurrogate"
+    }
+}
+
+@Composable
+fun DirectoryColumn(
+    columnData: ColumnData,
+    columnTitle: String = getFileName(columnData.path),
+    selectedIndex: Int,
+    selectedFiles: Set<String>,
+    isSelectionSuppressed: Boolean,
+    isSortBarVisible: Boolean,
+    isTargetSelected: Boolean,
+    dimensions: UiDimensions,
+    shape: Shape,
+    shouldRequestKeyboardFocus: Boolean,
+    requestFirstItemKeyboardFocus: Boolean,
+    onKeyboardFocusRequestConsumed: () -> Unit,
+    onKeyboardFocusGained: () -> Unit,
+    onKeyboardFocusLeft: () -> Unit,
+    onKeyboardFocusedItemChanged: (FileSystemItem?) -> Unit,
+    fileShortcutsEnabled: Boolean,
+    onFileShortcut: (FileKeyboardCommand) -> Unit,
+    onTreeShortcut: (Int) -> Boolean,
+    onItemClick: (Int, FileSystemItem, Boolean) -> Unit,
+    onItemSelectionClick: (FileSystemItem, Boolean, Boolean) -> Unit,
+    onItemRightClick: (FileSystemItem) -> Unit,
+    onActivateDirectory: () -> Unit,
+    onSelectAllItems: (List<String>) -> Unit,
+    onClearSelection: () -> Unit,
+    onHeaderClick: () -> Unit,
+    onHeaderRightClick: () -> Unit,
+    treeIndex: Int,
+    isTreeRoot: Boolean,
+    onTreeColumnCenter: (Int, Float) -> Unit,
+    onTreeDragChanged: (Int, Float, Boolean) -> Unit,
+    onCopyColumn: () -> Unit,
+    onOpenTerminal: () -> Unit,
+    onCloseColumn: () -> Unit,
+    canCloseTree: Boolean,
+    onSortChange: (SortType) -> Unit,
+    collapsedGroupTitles: Set<String>,
+    onCollapsedGroupTitlesChange: (Set<String>) -> Unit,
+    onScrollHorizontally: (Float) -> Unit,
+    onRequestDirectoryAccess: (() -> Unit)? = null,
+    isLoading: Boolean = false
+) {
+    val listState = rememberLazyListState()
+    val focusRequester = remember(columnData.path) { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val isWindowFocused = LocalWindowInfo.current.isWindowFocused
+    val keyboardScope = rememberCoroutineScope()
+    var keyboardFocusedIndex by remember(columnData.path) { mutableIntStateOf(selectedIndex) }
+    var hasKeyboardFocus by remember(columnData.path) { mutableStateOf(false) }
+    var isKeyboardNavigationActive by remember(columnData.path) { mutableStateOf(false) }
+    var shortcutKeysDown by remember(columnData.path) { mutableStateOf(setOf<Key>()) }
+    var headerLeftInWindow by remember(columnData.path) { mutableFloatStateOf(0f) }
+    var focusedGroupHeaderTitle by remember(columnData.path) { mutableStateOf<String?>(null) }
+    var filterQuery by remember(columnData.path) { mutableStateOf("") }
+    var isFilterOpen by remember(columnData.path) { mutableStateOf(false) }
+    var isFilterInputFocused by remember(columnData.path) { mutableStateOf(false) }
+    val filterFocusRequester = remember(columnData.path) { FocusRequester() }
+    val displayedEntries = remember(columnData.items, filterQuery) {
+        columnData.items.mapIndexed { index, item -> DirectoryDisplayItem(index, item) }
+            .filter { entry -> filterQuery.isEmpty() || entry.item.name.contains(filterQuery, ignoreCase = true) }
+    }
+    val displayedItems = remember(displayedEntries) { displayedEntries.map { it.item } }
+    val shouldGroup = columnData.sortType == SortType.DATE || columnData.sortType == SortType.TYPE
+    val groupingLayout = remember(displayedItems, columnData.sortType, collapsedGroupTitles) {
+        directoryGroupingLayout(displayedItems, columnData.sortType, collapsedGroupTitles)
+    }
+    val groupedItems = groupingLayout.groups
+    val groupHeaderFocusRequesters = remember(columnData.path, groupedItems.map { it.title }) {
+        groupedItems.associate { it.title to FocusRequester() }
+    }
+    val visibleFileLazyIndices = remember(groupingLayout) {
+        groupingLayout.visibleItemIndices
+            .mapNotNull(groupingLayout.lazyIndexByItemIndex::get)
+            .toSet()
+    }
+    fun toggleGroup(title: String) {
+        onCollapsedGroupTitlesChange(toggleCollapsedDirectoryGroup(collapsedGroupTitles, title))
+    }
+    LaunchedEffect(columnData.path) {
+        listState.scrollToItem(0)
+    }
+    LaunchedEffect(isFilterOpen) {
+        if (isFilterOpen) filterFocusRequester.requestFocus()
+    }
+    LaunchedEffect(shouldRequestKeyboardFocus, requestFirstItemKeyboardFocus, isWindowFocused) {
+        if (shouldRequestKeyboardFocus && isWindowFocused) {
+            if (requestFirstItemKeyboardFocus) {
+                firstFocusableDirectoryItemIndex(groupingLayout)?.let { firstItemIndex ->
+                    listState.scrollToItem(groupingLayout.lazyIndexByItemIndex[firstItemIndex] ?: 0)
+                    focusedGroupHeaderTitle = null
+                    keyboardFocusedIndex = firstItemIndex
+                    isKeyboardNavigationActive = true
+                    onKeyboardFocusedItemChanged(displayedItems.getOrNull(firstItemIndex))
+                }
+            } else {
+                isKeyboardNavigationActive = true
+            }
+            while (!focusRequester.requestFocus()) {
+                delay(16)
+            }
+            onKeyboardFocusRequestConsumed()
+        }
+    }
+
+    LaunchedEffect(fileShortcutsEnabled) {
+        if (!fileShortcutsEnabled) shortcutKeysDown = emptySet()
+    }
+
+    LaunchedEffect(displayedEntries, columnData.sortType, selectedIndex) {
+        if (hasKeyboardFocus && isKeyboardNavigationActive &&
+            keyboardFocusedIndex in groupingLayout.visibleItemIndices
+        ) {
+            return@LaunchedEffect
+        }
+        val focusedHeaderStillExists = groupedItems.any { it.title == focusedGroupHeaderTitle }
+        val selectedDisplayIndex = displayedEntries.indexOfFirst { it.sourceIndex == selectedIndex }
+        if (focusedHeaderStillExists) {
+            keyboardFocusedIndex = -1
+        } else if (selectedDisplayIndex in groupingLayout.visibleItemIndices) {
+            focusedGroupHeaderTitle = null
+            keyboardFocusedIndex = selectedDisplayIndex
+        } else if (selectedDisplayIndex >= 0) {
+            val selectedCollapsedGroup = groupedItems.firstOrNull { group ->
+                group.title in collapsedGroupTitles && selectedDisplayIndex in group.itemIndices
+            }
+            focusedGroupHeaderTitle = selectedCollapsedGroup?.title
+            keyboardFocusedIndex = if (selectedCollapsedGroup == null) selectedDisplayIndex else -1
+        } else {
+            focusedGroupHeaderTitle = null
+            keyboardFocusedIndex = -1
+        }
+    }
+
+    fun focusedItem(): FileSystemItem? =
+        keyboardFocusedIndex.takeIf { it in groupingLayout.visibleItemIndices }
+            ?.let(displayedItems::getOrNull)
+
+    fun keepKeyboardFocusVisible(itemIndex: Int, sourceLazyIndex: Int?, direction: Int) {
+        val targetLazyIndex = groupingLayout.lazyIndexByItemIndex[itemIndex] ?: return
+        val layoutInfo = listState.layoutInfo
+        val visibleItems = layoutInfo.visibleItemsInfo
+        val targetIsVisible = visibleItems.any { it.index == targetLazyIndex && it.size > 0 }
+        val remainingVisibleFileRows = visibleItems.count { itemInfo ->
+            itemInfo.index in visibleFileLazyIndices &&
+                itemInfo.size > 0 &&
+                (if (direction > 0) itemInfo.index > targetLazyIndex else itemInfo.index < targetLazyIndex)
+        }
+
+        if (targetIsVisible && remainingVisibleFileRows >= 3) return
+
+        // Keep the newly focused row at the previous row's screen position while the list
+        // advances. This avoids putting every arrow-key target at the top of the viewport.
+        val sourceInfo = sourceLazyIndex?.let { sourceIndex ->
+            visibleItems.firstOrNull { it.index == sourceIndex && it.size > 0 }
+        }
+        val scrollOffset = sourceInfo?.let { layoutInfo.viewportStartOffset - it.offset } ?: 0
+        keyboardScope.launch {
+            listState.animateScrollToItem(targetLazyIndex, scrollOffset)
+        }
+    }
+
+    fun focusGroupHeader(title: String) {
+        val headerLazyIndex = groupingLayout.headerLazyIndexByTitle[title] ?: return
+        isKeyboardNavigationActive = true
+        keyboardFocusedIndex = -1
+        focusedGroupHeaderTitle = title
+        onKeyboardFocusedItemChanged(null)
+        keyboardScope.launch {
+            listState.animateScrollToItem(headerLazyIndex)
+            groupHeaderFocusRequesters[title]?.requestFocus()
+        }
+    }
+
+    fun focusItemRow(itemIndex: Int, sourceLazyIndex: Int?, direction: Int): Boolean {
+        if (itemIndex !in groupingLayout.visibleItemIndices) return false
+        isKeyboardNavigationActive = true
+        focusedGroupHeaderTitle = null
+        keyboardFocusedIndex = itemIndex
+        focusRequester.requestFocus()
+        val item = displayedEntries[itemIndex].item
+        onKeyboardFocusedItemChanged(item)
+        keepKeyboardFocusVisible(itemIndex, sourceLazyIndex, direction)
+        return true
+    }
+
+    fun moveKeyboardFocus(direction: Int, shift: Boolean, additive: Boolean): Boolean {
+        val focusedHeaderTitle = focusedGroupHeaderTitle
+        val sourceLazyIndex = if (focusedHeaderTitle != null) {
+            groupingLayout.headerLazyIndexByTitle[focusedHeaderTitle]
+        } else {
+            groupingLayout.lazyIndexByItemIndex[keyboardFocusedIndex]
+        }
+        return when (val target = nextDirectoryKeyboardTarget(
+            groupingLayout,
+            focusedHeaderTitle,
+            keyboardFocusedIndex,
+            direction
+        ) ?: return false) {
+            is DirectoryKeyboardTarget.GroupHeader -> {
+                focusGroupHeader(target.title)
+                true
+            }
+            is DirectoryKeyboardTarget.Item -> {
+                if (!focusItemRow(target.itemIndex, sourceLazyIndex, direction)) return false
+                val item = displayedEntries[target.itemIndex].item
+                if (shift) onItemSelectionClick(item, additive, true)
+                true
+            }
+        }
+    }
+
+    LaunchedEffect(groupingLayout, collapsedGroupTitles) {
+        val focusedHeaderStillExists = groupedItems.any { it.title == focusedGroupHeaderTitle }
+        if (!focusedHeaderStillExists) {
+            val collapsedGroupContainingFocus = groupedItems.firstOrNull { group ->
+                group.title in collapsedGroupTitles && keyboardFocusedIndex in group.itemIndices
+            }
+            collapsedGroupContainingFocus?.let { focusGroupHeader(it.title) }
+        }
+    }
+
+    fun closeFilter() {
+        filterQuery = ""
+        isFilterOpen = false
+        isFilterInputFocused = false
+        focusedGroupHeaderTitle = null
+        focusRequester.requestFocus()
+    }
+
+    val handleKeyboardEvent: (KeyEvent) -> Boolean = { event ->
+        if (event.type == KeyEventType.KeyUp) {
+            shortcutKeysDown = shortcutKeysDown - event.key
+            false
+        } else if (event.type != KeyEventType.KeyDown) false else if (
+            isFilterInputFocused && event.key == Key.Escape
+        ) {
+            closeFilter()
+            true
+        } else if (isFilterInputFocused) {
+            false
+        } else if (isFilterOpen && event.key == Key.Escape) {
+            closeFilter()
+            true
+        } else if (hasKeyboardFocus && printableCharacter(event) != null) {
+            val filterWasAlreadyOpen = isFilterOpen
+            filterQuery += printableCharacter(event).orEmpty()
+            isFilterOpen = true
+            if (filterWasAlreadyOpen) filterFocusRequester.requestFocus()
+            true
+        } else if (
+            groupedItems.any { it.title == focusedGroupHeaderTitle } &&
+                (event.key == Key.Enter || event.key == Key.Spacebar)
+        ) {
+            // Let the focused clickable group header handle Enter and Space.
+            false
+        } else {
+            val toggleAllGroups = fileShortcutsEnabled && isToggleAllDirectoryGroupsShortcut(
+                key = event.key,
+                ctrlPressed = event.isCtrlPressed,
+                metaPressed = event.isMetaPressed,
+                sortType = columnData.sortType
+            )
+            if (toggleAllGroups) {
+                val isFirstPress = event.key !in shortcutKeysDown
+                shortcutKeysDown = shortcutKeysDown + event.key
+                if (isFirstPress) {
+                    onCollapsedGroupTitlesChange(
+                        toggleAllCollapsedDirectoryGroups(groupedItems.map { it.title }, collapsedGroupTitles)
+                    )
+                }
+                true
+            } else {
+                val fileCommand = if (fileShortcutsEnabled) {
+                    fileKeyboardCommand(
+                        key = event.key,
+                        ctrlPressed = event.isCtrlPressed,
+                        metaPressed = event.isMetaPressed,
+                        shiftPressed = event.isShiftPressed
+                    )
+                } else null
+                if (fileCommand != null) {
+                    val isFirstPress = event.key !in shortcutKeysDown
+                    shortcutKeysDown = shortcutKeysDown + event.key
+                    if (isFirstPress) onFileShortcut(fileCommand)
+                    true
+                } else {
+                    val treeIndex = if (fileShortcutsEnabled) navigationTreeIndexForKey(event.key) else null
+                    if (treeIndex != null) {
+                        val isFirstPress = event.key !in shortcutKeysDown
+                        shortcutKeysDown = shortcutKeysDown + event.key
+                        if (isFirstPress) onTreeShortcut(treeIndex) else true
+                    } else {
+                        val additive = event.isCtrlPressed || event.isMetaPressed
+                        when (event.key) {
+                            Key.DirectionUp -> {
+                                isKeyboardNavigationActive = true
+                                moveKeyboardFocus(-1, event.isShiftPressed, additive)
+                            }
+                            Key.DirectionDown -> {
+                                isKeyboardNavigationActive = true
+                                moveKeyboardFocus(1, event.isShiftPressed, additive)
+                            }
+                            Key.Spacebar -> focusedItem()?.let { onItemRightClick(it); true } ?: false
+                            Key.A -> if (additive) {
+                                onSelectAllItems(selectAllPaths(displayedEntries.map { it.item.path }).toList())
+                                true
+                            } else false
+                            Key.Escape -> { onClearSelection(); true }
+                            Key.Enter -> focusedItem()?.let { item ->
+                                onItemClick(displayedEntries[keyboardFocusedIndex].sourceIndex, item, true)
+                                true
+                            } ?: false
+                            Key.DirectionRight -> {
+                                isKeyboardNavigationActive = true
+                                val focusedGroup = groupedItems.firstOrNull { it.title == focusedGroupHeaderTitle }
+                                if (focusedGroup != null) {
+                                    if (focusedGroup.title in collapsedGroupTitles) {
+                                        toggleGroup(focusedGroup.title)
+                                    } else {
+                                        val firstItemIndex = focusedGroup.itemIndices.firstOrNull {
+                                            it in groupingLayout.visibleItemIndices
+                                        }
+                                        if (firstItemIndex != null) {
+                                            focusItemRow(
+                                                firstItemIndex,
+                                                groupingLayout.headerLazyIndexByTitle[focusedGroup.title],
+                                                1
+                                            )
+                                        }
+                                    }
+                                    true
+                                } else {
+                                    focusedItem()?.let { item ->
+                                        onItemClick(displayedEntries[keyboardFocusedIndex].sourceIndex, item, true)
+                                        true
+                                    } ?: false
+                                }
+                            }
+                            Key.DirectionLeft -> {
+                                isKeyboardNavigationActive = true
+                                val focusedGroup = groupedItems.firstOrNull { it.title == focusedGroupHeaderTitle }
+                                if (focusedGroup != null) {
+                                    if (focusedGroup.title !in collapsedGroupTitles) {
+                                        toggleGroup(focusedGroup.title)
+                                    }
+                                    true
+                                } else {
+                                    val moved = focusManager.moveFocus(FocusDirection.Left)
+                                    if (moved) onKeyboardFocusLeft()
+                                    moved
+                                }
+                            }
+                            else -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { coordinates ->
+                if (isTreeRoot) onTreeColumnCenter(treeIndex, coordinates.boundsInWindow().center.x)
+            }
+            .onFocusChanged { focusState ->
+                hasKeyboardFocus = focusState.isFocused || focusState.hasFocus
+                if (focusState.isFocused) isKeyboardNavigationActive = true
+                if (hasKeyboardFocus) {
+                    onKeyboardFocusGained()
+                    onKeyboardFocusedItemChanged(focusedItem().takeIf { isKeyboardNavigationActive })
+                }
+                if (!focusState.isFocused) shortcutKeysDown = emptySet()
+            }
+            .focusRequester(focusRequester)
+            .onPreviewKeyEvent(handleKeyboardEvent)
+            .focusable(),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+        shape = shape
+    ) {
+        Column {
+            // Column header with path
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onGloballyPositioned { coordinates ->
+                        headerLeftInWindow = coordinates.boundsInWindow().left
+                    }
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            var downPosition: Offset? = null
+                            var isDraggingTree = false
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull()
+                                when (event.type) {
+                                    PointerEventType.Press -> {
+                                        if (event.buttons.isSecondaryPressed) {
+                                            focusRequester.requestFocus()
+                                            isKeyboardNavigationActive = false
+                                            onKeyboardFocusedItemChanged(null)
+                                            onHeaderRightClick()
+                                        } else if (event.buttons.isPrimaryPressed) {
+                                            downPosition = change?.position
+                                            isDraggingTree = false
+                                            focusRequester.requestFocus()
+                                            isKeyboardNavigationActive = false
+                                            onKeyboardFocusedItemChanged(null)
+                                            onHeaderClick()
+                                        }
+                                    }
+                                    PointerEventType.Move -> {
+                                        val down = downPosition
+                                        val position = change?.position
+                                        if (down != null && position != null && event.buttons.isPrimaryPressed) {
+                                            if (kotlin.math.abs(position.x - down.x) > 6.dp.toPx()) {
+                                                isDraggingTree = true
+                                            }
+                                            if (isDraggingTree) {
+                                                onTreeDragChanged(treeIndex, headerLeftInWindow + position.x, false)
+                                                change.consume()
+                                            }
+                                        }
+                                    }
+                                    PointerEventType.Release -> {
+                                        val position = change?.position
+                                        if (isDraggingTree && position != null) {
+                                            onTreeDragChanged(treeIndex, headerLeftInWindow + position.x, true)
+                                            change.consume()
+                                        }
+                                        downPosition = null
+                                        isDraggingTree = false
+                                    }
+                                    else -> Unit
+                                }
+                            }
+                        }
+                    },
+                color = if (isTargetSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                contentColor = if (isTargetSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = dimensions.rowHorizontalPadding, vertical = dimensions.rowVerticalPadding),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = columnTitle,
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleSmall.copy(fontSize = dimensions.headerTextSize)
+                    )
+
+                    if (canCloseTree) {
+                        WithTooltip("Close column") {
+                            IconButton(
+                                onClick = onCloseColumn,
+                                modifier = Modifier.size(dimensions.headerButtonSize)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Close Column",
+                                    modifier = Modifier.size(dimensions.headerIconSize)
+                                )
+                            }
+                        }
+                    } else {
+                        WithTooltip("Open terminal here") {
+                            IconButton(
+                                onClick = onOpenTerminal,
+                                modifier = Modifier.size(dimensions.headerButtonSize)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PlayArrow,
+                                    contentDescription = "Open Terminal",
+                                    modifier = Modifier.size(dimensions.headerIconSize)
+                                )
+                            }
+                        }
+                        WithTooltip("Duplicate tree from this column") {
+                            IconButton(
+                                onClick = onCopyColumn,
+                                modifier = Modifier.size(dimensions.headerButtonSize)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ContentCopy,
+                                    contentDescription = "Copy Column",
+                                    modifier = Modifier.size(dimensions.headerIconSize)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            // Sort Bar
+            SortBar(
+                visible = isSortBarVisible,
+                currentSortType = columnData.sortType,
+                currentSortOrder = columnData.sortOrder,
+                dimensions = dimensions,
+                onSortChange = onSortChange
+            )
+
+            AnimatedVisibility(
+                visible = isFilterOpen,
+                enter = expandVertically(
+                    animationSpec = tween(180),
+                    expandFrom = Alignment.Top
+                ) + fadeIn(animationSpec = tween(140)),
+                exit = shrinkVertically(
+                    animationSpec = tween(180),
+                    shrinkTowards = Alignment.Top
+                ) + fadeOut(animationSpec = tween(140))
+            ) {
+                OutlinedTextField(
+                    value = filterQuery,
+                    onValueChange = { filterQuery = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = dimensions.rowHorizontalPadding, vertical = 6.dp)
+                        .focusRequester(filterFocusRequester)
+                        .onFocusChanged { isFilterInputFocused = it.isFocused },
+                    placeholder = { Text("Filter this folder") },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = if (filterQuery.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { filterQuery = "" }) {
+                                Icon(Icons.Filled.Clear, contentDescription = "Clear filter")
+                            }
+                        }
+                    } else null,
+                    singleLine = true
+                )
+            }
+
+            // Items list
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                if (event.type == PointerEventType.Scroll) {
+                                    val scrollDelta = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
+
+                                    // Определяем, можно ли скроллить LazyColumn в текущем направлении
+                                    val canScrollUp = listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
+                                    val canScrollDown = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.let { lastItem ->
+                                        lastItem.index < listState.layoutInfo.totalItemsCount - 1 ||
+                                        lastItem.offset + lastItem.size > listState.layoutInfo.viewportEndOffset
+                                    } ?: false
+                                    val scrollingUp = scrollDelta > 0
+                                    val scrollingDown = scrollDelta < 0
+
+                                    // Если LazyColumn не может скроллиться в нужном направлении,
+                                    // передаём событие скролла для горизонтальной прокрутки колонок
+                                    if ((scrollingUp && !canScrollUp) || (scrollingDown && !canScrollDown)) {
+                                        onScrollHorizontally(scrollDelta)
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            ) {
+                val selectedItem = columnData.items.getOrNull(selectedIndex)
+
+                if (columnData.items.isEmpty()) {
+                    item(key = "directory_empty_state") {
+                        if (isLoading) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            }
+                        } else {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val isMountedVolume = columnData.path.startsWith("/Volumes/")
+                                Text(
+                                    text = if (isMountedVolume) "No visible files on this drive" else "This folder is empty",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (isMountedVolume) {
+                                    Text(
+                                        "If the drive contains files, macOS may be blocking access. Check System Settings → Privacy & Security → Files & Folders → Removable Volumes, or choose the drive folder below.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (onRequestDirectoryAccess != null) {
+                                    OutlinedButton(onClick = onRequestDirectoryAccess) {
+                                        Text("Choose folder…")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (displayedEntries.isEmpty()) {
+                    item(key = "directory_filter_empty_state") {
+                        Text(
+                            text = "No items match \"$filterQuery\"",
+                            modifier = Modifier.fillMaxWidth().padding(16.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (shouldGroup) {
+                    groupedItems.forEach { group ->
+                        item(key = "group_header:${columnData.sortType.name}:${group.title}") {
+                            val isCollapsed = group.title in collapsedGroupTitles
+                            val isKeyboardFocused = isKeyboardNavigationActive && !isFilterInputFocused &&
+                                group.title == focusedGroupHeaderTitle
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        if (isKeyboardFocused) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.surface
+                                    )
+                                    .pointerInput(group.title) {
+                                        awaitPointerEventScope {
+                                            while (true) {
+                                                val event = awaitPointerEvent()
+                                                if (event.type == PointerEventType.Press &&
+                                                    (event.buttons.isPrimaryPressed || event.buttons.isSecondaryPressed)
+                                                ) {
+                                                    isKeyboardNavigationActive = false
+                                                    onKeyboardFocusedItemChanged(null)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    .onFocusChanged { focusState ->
+                                        if (focusState.isFocused) {
+                                            focusedGroupHeaderTitle = group.title
+                                            keyboardFocusedIndex = -1
+                                            onKeyboardFocusedItemChanged(null)
+                                        } else if (focusedGroupHeaderTitle == group.title) {
+                                            focusedGroupHeaderTitle = null
+                                        }
+                                    }
+                                    .focusRequester(groupHeaderFocusRequesters.getValue(group.title))
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClickLabel = if (isCollapsed) {
+                                            "Expand ${group.title} group"
+                                        } else {
+                                            "Collapse ${group.title} group"
+                                        }
+                                    ) { toggleGroup(group.title) }
+                                    .semantics {
+                                        stateDescription = if (isCollapsed) "Collapsed" else "Expanded"
+                                    }
+                                    .padding(horizontal = dimensions.rowHorizontalPadding, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = if (isCollapsed) {
+                                        Icons.Filled.ChevronRight
+                                    } else {
+                                        Icons.Filled.ExpandMore
+                                    },
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                    tint = if (isKeyboardFocused) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.secondary
+                                )
+                                Text(
+                                    text = group.title,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontSize = dimensions.labelTextSize),
+                                    color = if (isKeyboardFocused) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                        }
+
+                        items(group.itemIndices, key = { displayIndex ->
+                            displayedEntries[displayIndex].item.path
+                        }) { itemIndex ->
+                            val entry = displayedEntries[itemIndex]
+                            val item = entry.item
+                            val isSelected = !isSelectionSuppressed && item.path == selectedItem?.path
+                            val isMultiSelected = item.path in selectedFiles
+
+                            AnimatedVisibility(
+                                visible = group.title !in collapsedGroupTitles,
+                                enter = expandVertically(
+                                    animationSpec = tween(180),
+                                    expandFrom = Alignment.Top
+                                ) + fadeIn(animationSpec = tween(140)),
+                                exit = shrinkVertically(
+                                    animationSpec = tween(180),
+                                    shrinkTowards = Alignment.Top
+                                ) + fadeOut(animationSpec = tween(140))
+                            ) {
+                                FileItemRow(
+                                    fileItem = item,
+                                    isSelected = isSelected,
+                                    isMultiSelected = isMultiSelected,
+                                    isKeyboardFocused = hasKeyboardFocus && isKeyboardNavigationActive &&
+                                        !isFilterInputFocused && itemIndex == keyboardFocusedIndex,
+                                    dimensions = dimensions,
+                                    onFocus = {
+                                        focusRequester.requestFocus()
+                                        isKeyboardNavigationActive = false
+                                        keyboardFocusedIndex = itemIndex
+                                        onKeyboardFocusedItemChanged(null)
+                                    },
+                                    onClick = { additive, rangeSelect ->
+                                        if (additive || rangeSelect) onItemSelectionClick(item, additive, rangeSelect)
+                                        else onItemClick(entry.sourceIndex, item, false)
+                                    },
+                                    onRightClick = { onItemRightClick(item); onActivateDirectory() }
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    itemsIndexed(displayedEntries, key = { _, entry -> entry.item.path }) { displayIndex, entry ->
+                        val item = entry.item
+                        val isSelected = !isSelectionSuppressed && item.path == selectedItem?.path
+                        val isMultiSelected = item.path in selectedFiles
+
+                        FileItemRow(
+                            fileItem = item,
+                            isSelected = isSelected,
+                            isMultiSelected = isMultiSelected,
+                            isKeyboardFocused = hasKeyboardFocus && isKeyboardNavigationActive &&
+                                !isFilterInputFocused && displayIndex == keyboardFocusedIndex,
+                            dimensions = dimensions,
+                            onFocus = {
+                                focusRequester.requestFocus()
+                                isKeyboardNavigationActive = false
+                                keyboardFocusedIndex = displayIndex
+                                onKeyboardFocusedItemChanged(null)
+                            },
+                            onClick = { additive, rangeSelect ->
+                                if (additive || rangeSelect) onItemSelectionClick(item, additive, rangeSelect)
+                                else onItemClick(entry.sourceIndex, item, false)
+                            },
+                            onRightClick = { onItemRightClick(item); onActivateDirectory() }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun FileItemRow(
+    fileItem: FileSystemItem,
+    isSelected: Boolean,
+    isMultiSelected: Boolean,
+    isKeyboardFocused: Boolean,
+    dimensions: UiDimensions,
+    onFocus: () -> Unit,
+    onClick: (Boolean, Boolean) -> Unit,
+    onRightClick: () -> Unit
+) {
+    val backgroundColor = when {
+        isMultiSelected -> MaterialTheme.colorScheme.secondaryContainer
+        isSelected && isKeyboardFocused -> Color(0xFF5A3038)
+        isSelected -> MaterialTheme.colorScheme.primaryContainer
+        isKeyboardFocused -> MaterialTheme.colorScheme.tertiaryContainer
+        else -> Color.Transparent
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(backgroundColor)
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        if (event.type == PointerEventType.Press) {
+                            val pressed = event.buttons
+                            if (pressed.isSecondaryPressed) {
+                                onFocus()
+                                onRightClick()
+                            } else if (pressed.isPrimaryPressed) {
+                                onFocus()
+                                val modifiers = event.keyboardModifiers
+                                onClick(
+                                    modifiers.isCtrlPressed || modifiers.isMetaPressed,
+                                    modifiers.isShiftPressed
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(horizontal = dimensions.rowHorizontalPadding, vertical = dimensions.rowVerticalPadding),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // Icon indicator
+        Icon(
+            imageVector = getFileIcon(fileItem),
+            contentDescription = if (fileItem.isDirectory) "Folder" else "File",
+            modifier = Modifier.padding(end = 8.dp).size(dimensions.iconSize),
+            tint = when {
+                isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
+                isMultiSelected -> MaterialTheme.colorScheme.onSecondaryContainer
+                isKeyboardFocused -> MaterialTheme.colorScheme.onTertiaryContainer
+                fileItem.isDirectory -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.onSurface
+            }
+        )
+
+        // File name
+        Text(
+            text = fileItem.name,
+            style = MaterialTheme.typography.bodyMedium.copy(fontSize = dimensions.contentTextSize),
+            color = when {
+                isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
+                isMultiSelected -> MaterialTheme.colorScheme.onSecondaryContainer
+                isKeyboardFocused -> MaterialTheme.colorScheme.onTertiaryContainer
+                fileItem.isDirectory -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.onSurface
+            }
+        )
+    }
+}

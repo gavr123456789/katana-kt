@@ -1,0 +1,210 @@
+package com.github.gavr123456789.katana.models
+
+import com.github.gavr123456789.katana.utils.isAudioFile
+import com.github.gavr123456789.katana.utils.isImageFile
+import com.github.gavr123456789.katana.utils.isPdfFile
+import com.github.gavr123456789.katana.utils.isTextFile
+import com.github.gavr123456789.katana.utils.sortItems
+
+/** State changes caused by opening the current row in a navigation column. */
+data class OpenNavigationItemTransition(
+    val state: FinderState,
+    val item: FileSystemItem,
+    val sourceDirectoryPath: String,
+    val shouldFocusOpenedDirectory: Boolean,
+    val shouldFocusOpenedPreview: Boolean,
+    val openedColumnIdentity: NavigationColumnIdentity?
+)
+
+/** State change caused by opening a terminal from a directory column. */
+data class OpenTerminalNavigationTransition(
+    val state: FinderState,
+    val terminalIdentity: NavigationColumnIdentity
+)
+
+/** Appends the directory's terminal while retaining its selected row and saved history. */
+fun openTerminalNavigationTransition(
+    state: FinderState,
+    sourceIdentity: NavigationColumnIdentity
+): OpenTerminalNavigationTransition? {
+    val location = navigationTreeColumnLocation(state, sourceIdentity) ?: return null
+    val tree = state.navigationTrees.getOrNull(location.treeIndex) ?: return null
+    val directory = tree.columns.getOrNull(location.columnIndex) as? ColumnType.Directory ?: return null
+    val terminalData = state.terminalStates[directory.path]
+        ?: TerminalData(listOf("Terminal opened at ${directory.path}"), emptyList())
+    val terminal = ColumnType.Terminal(
+        path = directory.path,
+        history = terminalData.outputHistory,
+        commandHistory = terminalData.commandHistory
+    )
+    val selectedIndex = tree.selectedIndices.getOrElse(location.columnIndex) { -1 }
+    val nextState = replaceNavigationTreeFromColumn(
+        state = state,
+        identity = sourceIdentity,
+        replacementColumns = listOf(directory, terminal),
+        replacementSelectedIndices = listOf(selectedIndex, -1)
+    ) ?: return null
+    val terminalIdentity = navigationColumnIdentityForKey(
+        nextState,
+        sourceIdentity.treeId,
+        columnStableKey(terminal)
+    ) ?: return null
+    return OpenTerminalNavigationTransition(nextState, terminalIdentity)
+}
+
+/** Updates terminal history in both the visible column and session-backed navigation state. */
+fun updateTerminalNavigationTransition(
+    state: FinderState,
+    terminalIdentity: NavigationColumnIdentity,
+    outputHistory: List<String>,
+    commandHistory: List<String>
+): FinderState? {
+    val location = navigationTreeColumnLocation(state, terminalIdentity) ?: return null
+    val tree = state.navigationTrees.getOrNull(location.treeIndex) ?: return null
+    val terminal = tree.columns.getOrNull(location.columnIndex) as? ColumnType.Terminal ?: return null
+    val updatedTerminal = terminal.copy(
+        history = outputHistory,
+        commandHistory = commandHistory
+    )
+    val replacementColumns = tree.columns.drop(location.columnIndex).toMutableList().apply {
+        this[0] = updatedTerminal
+    }
+    val terminalStates = state.terminalStates +
+        (terminal.path to TerminalData(outputHistory, commandHistory))
+    return replaceNavigationTreeFromColumn(
+        state = state,
+        identity = terminalIdentity,
+        replacementColumns = replacementColumns,
+        replacementSelectedIndices = tree.selectedIndices.drop(location.columnIndex),
+        terminalStates = terminalStates
+    )
+}
+
+/** Replaces the selected column and its dependent tail with the opened item preview or directory. */
+fun openNavigationItemTransition(
+    state: FinderState,
+    sourceIdentity: NavigationColumnIdentity,
+    itemPath: String,
+    fromKeyboard: Boolean,
+    loadDirectory: (String) -> ColumnData
+): OpenNavigationItemTransition? {
+    val location = navigationTreeColumnLocation(state, sourceIdentity) ?: return null
+    val tree = state.navigationTrees.getOrNull(location.treeIndex) ?: return null
+    val currentColumn = tree.columns.getOrNull(location.columnIndex) as? ColumnType.Directory ?: return null
+    val itemIndex = currentColumn.data.items.indexOfFirst { it.path == itemPath }
+    if (itemIndex < 0) return null
+
+    val item = currentColumn.data.items[itemIndex]
+    val replacementColumns = mutableListOf<ColumnType>(currentColumn)
+    val replacementIndices = mutableListOf(itemIndex)
+    when {
+        item.isDirectory -> {
+            replacementColumns += ColumnType.Directory(loadDirectory(item.path))
+            replacementIndices += -1
+        }
+        isImageFile(item) -> {
+            replacementColumns += ColumnType.ImagePreview(item.path, item.name)
+            replacementIndices += -1
+        }
+        isAudioFile(item) -> {
+            replacementColumns += ColumnType.AudioPreview(item.path, item.name)
+            replacementIndices += -1
+        }
+        isPdfFile(item) -> {
+            replacementColumns += ColumnType.PdfPreview(item.path, item.name)
+            replacementIndices += -1
+        }
+        isTextFile(item) -> {
+            replacementColumns += ColumnType.TextEditor(item.path, item.name)
+            replacementIndices += -1
+        }
+    }
+
+    val nextState = replaceNavigationTreeFromColumn(
+        state = state,
+        identity = sourceIdentity,
+        replacementColumns = replacementColumns,
+        replacementSelectedIndices = replacementIndices
+    ) ?: return null
+    val openedColumnIdentity = replacementColumns.lastOrNull()
+        ?.takeIf { replacementColumns.size > 1 }
+        ?.let { column ->
+            navigationColumnIdentityForKey(nextState, sourceIdentity.treeId, columnStableKey(column))
+        }
+
+    return OpenNavigationItemTransition(
+        state = nextState,
+        item = item,
+        sourceDirectoryPath = currentColumn.data.path,
+        shouldFocusOpenedDirectory = fromKeyboard && item.isDirectory,
+        shouldFocusOpenedPreview = fromKeyboard &&
+            (isImageFile(item) || isAudioFile(item) || isPdfFile(item)),
+        openedColumnIdentity = openedColumnIdentity
+    )
+}
+
+/** State changes caused by sorting a directory while preserving the selected row and its preview. */
+data class SortDirectoryNavigationTransition(
+    val state: FinderState,
+    val path: String,
+    val sortType: SortType,
+    val sortOrder: SortOrder
+)
+
+/** Re-sorts one directory, retaining the selected item and rebuilding its dependent column. */
+fun sortDirectoryNavigationTransition(
+    state: FinderState,
+    identity: NavigationColumnIdentity,
+    sortType: SortType,
+    loadDirectory: (String) -> ColumnData
+): SortDirectoryNavigationTransition? {
+    val location = navigationTreeColumnLocation(state, identity) ?: return null
+    val tree = state.navigationTrees.getOrNull(location.treeIndex) ?: return null
+    val currentColumn = tree.columns.getOrNull(location.columnIndex) as? ColumnType.Directory ?: return null
+    val currentData = currentColumn.data
+    val newOrder = if (currentData.sortType == sortType) {
+        when (currentData.sortOrder) {
+            SortOrder.NONE -> SortOrder.ASCENDING
+            SortOrder.ASCENDING -> SortOrder.DESCENDING
+            SortOrder.DESCENDING -> SortOrder.ASCENDING
+        }
+    } else {
+        SortOrder.ASCENDING
+    }
+
+    val oldSelectedIndex = tree.selectedIndices.getOrElse(location.columnIndex) { -1 }
+    val selectedItem = currentData.items.getOrNull(oldSelectedIndex)
+    val sortedItems = sortItems(currentData.items, sortType, newOrder)
+    val newSelectedIndex = selectedItem?.let { item ->
+        sortedItems.indexOfFirst { it.path == item.path }
+    } ?: -1
+    val updatedColumn = currentColumn.copy(
+        data = currentData.copy(sortType = sortType, sortOrder = newOrder, items = sortedItems)
+    )
+    val dependentColumn = selectedItem
+        ?.takeIf { newSelectedIndex >= 0 }
+        ?.let { item ->
+            when {
+                item.isDirectory -> ColumnType.Directory(loadDirectory(item.path))
+                isImageFile(item) -> ColumnType.ImagePreview(item.path, item.name)
+                isAudioFile(item) -> ColumnType.AudioPreview(item.path, item.name)
+                isPdfFile(item) -> ColumnType.PdfPreview(item.path, item.name)
+                isTextFile(item) -> ColumnType.TextEditor(item.path, item.name)
+                else -> null
+            }
+        }
+    val replacementColumns = listOfNotNull(updatedColumn, dependentColumn)
+    val replacementIndices = if (dependentColumn != null) {
+        listOf(newSelectedIndex, -1)
+    } else {
+        listOf(newSelectedIndex)
+    }
+    val nextState = replaceNavigationTreeFromColumn(
+        state = state,
+        identity = identity,
+        replacementColumns = replacementColumns,
+        replacementSelectedIndices = replacementIndices
+    ) ?: return null
+
+    return SortDirectoryNavigationTransition(nextState, currentData.path, sortType, newOrder)
+}

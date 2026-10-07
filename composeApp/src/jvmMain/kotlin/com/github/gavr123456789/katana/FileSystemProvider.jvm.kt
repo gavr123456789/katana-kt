@@ -1,0 +1,287 @@
+package com.github.gavr123456789.katana
+
+import com.github.gavr123456789.katana.models.FileSystemItem
+import com.github.gavr123456789.katana.models.MountedVolume
+import com.github.gavr123456789.katana.utils.getFileName
+import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.ClosedWatchServiceException
+import java.nio.file.FileSystems
+import java.nio.file.StandardWatchEventKinds.ENTRY_CREATE
+import java.nio.file.StandardWatchEventKinds.ENTRY_DELETE
+import java.nio.file.StandardWatchEventKinds.ENTRY_MODIFY
+import java.nio.file.StandardWatchEventKinds.OVERFLOW
+import java.nio.file.WatchKey
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.swing.filechooser.FileSystemView
+
+data class JvmFileSystemItem(
+    override val name: String,
+    override val path: String,
+    override val isDirectory: Boolean,
+    override val size: Long,
+    override val lastModified: Long
+) : FileSystemItem
+
+actual class FileSystemProvider {
+    actual fun getUserHome(): String {
+        return System.getProperty("user.home")
+    }
+
+    actual fun displayName(path: String): String = getFileName(path)
+
+    actual fun displayPath(path: String): String = path
+    
+    actual fun listFiles(path: String): List<FileSystemItem> {
+        val entries = try {
+            File(path).listFiles()
+        } catch (_: Exception) {
+            null
+        } ?: return emptyList()
+
+        // A single unreadable entry should not hide every other file in a mounted volume.
+        return entries.mapNotNull { file ->
+            try {
+                if (file.isHidden) {
+                    null
+                } else {
+                    val isDirectory = file.isDirectory
+                    JvmFileSystemItem(
+                        name = file.name,
+                        path = file.absolutePath,
+                        isDirectory = isDirectory,
+                        size = if (isDirectory) 0L else file.length(),
+                        lastModified = file.lastModified()
+                    )
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
+    }
+    
+    actual fun deleteFile(path: String): Boolean {
+        val service = FileOperationService()
+        val plan = service.plan(FileOperation.DELETE, listOf(path))
+        return service.execute(plan).successful == 1
+    }
+    
+    actual fun renameFile(oldPath: String, newPath: String): Boolean {
+        return FileOperationService().rename(mapOf(oldPath to newPath)).successful == 1
+    }
+
+    actual fun copyFile(sourcePath: String, targetPath: String): Boolean {
+        val target = File(targetPath).toPath().toAbsolutePath().normalize()
+        val targetParent = target.parent ?: return false
+        val service = FileOperationService()
+        val plan = service.plan(
+            FileOperation.COPY,
+            listOf(sourcePath),
+            targetParent.toString(),
+            ConflictPolicy.ASK
+        )
+        if (plan.steps.singleOrNull()?.destination != target.toString()) return false
+        return service.execute(plan).successful == 1
+    }
+
+    actual fun readText(path: String): String {
+        return try {
+            File(path).readText()
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    actual fun readBytes(path: String): ByteArray = File(path).readBytes()
+
+    actual fun writeText(path: String, text: String): Boolean {
+        val target = File(path).toPath().toAbsolutePath().normalize()
+        val parent = target.parent ?: return false
+        return try {
+            Files.createDirectories(parent)
+            val temporary = parent.resolve(".katana-write-${UUID.randomUUID()}")
+            val backup = parent.resolve(".katana-write-backup-${UUID.randomUUID()}")
+            Files.writeString(temporary, text)
+            var hasBackup = false
+            try {
+                if (Files.exists(target)) {
+                    moveAtomically(target, backup)
+                    hasBackup = true
+                }
+                moveAtomically(temporary, target)
+                if (hasBackup) Files.deleteIfExists(backup)
+                true
+            } catch (_: Exception) {
+                Files.deleteIfExists(temporary)
+                if (hasBackup && Files.exists(backup)) {
+                    Files.deleteIfExists(target)
+                    moveAtomically(backup, target)
+                }
+                false
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    actual fun ensureDirectoryExists(path: String): Boolean {
+        return try {
+            val file = File(path)
+            if (file.exists()) {
+                file.isDirectory
+            } else {
+                file.mkdirs()
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    actual fun isDirectory(path: String): Boolean {
+        return try {
+            File(path).isDirectory
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    actual fun mountedVolumes(): List<MountedVolume> = runCatching {
+        val volumes = when {
+            isWindows() -> windowsVolumes()
+            isMacOS() -> macOSVolumes()
+            else -> linuxVolumes()
+        }
+        val home = runCatching {
+            File(getUserHome()).takeIf { it.isDirectory }?.let {
+                MountedVolume(name = "Home", path = it.absolutePath)
+            }
+        }.getOrNull()
+        listOfNotNull(home) + volumes.filterNot { volume ->
+            home?.path?.equals(volume.path, ignoreCase = isWindows()) == true
+        }
+    }.getOrDefault(emptyList())
+
+    actual fun watchDirectories(paths: Set<String>, onChanged: (String) -> Unit): () -> Unit {
+        val watchService = try {
+            FileSystems.getDefault().newWatchService()
+        } catch (_: Exception) {
+            return {}
+        }
+        val directories = mutableMapOf<WatchKey, String>()
+        paths.forEach { rawPath ->
+            val directory = try { Path.of(rawPath).toAbsolutePath().normalize() } catch (_: Exception) {
+                return@forEach
+            }
+            if (!Files.isDirectory(directory)) return@forEach
+            try {
+                val key = directory.register(
+                    watchService,
+                    ENTRY_CREATE,
+                    ENTRY_DELETE,
+                    ENTRY_MODIFY
+                )
+                directories[key] = directory.toString()
+            } catch (_: Exception) {
+                // A missing or inaccessible directory cannot be watched.
+            }
+        }
+        if (directories.isEmpty()) {
+            watchService.close()
+            return {}
+        }
+
+        val stopped = AtomicBoolean(false)
+        val thread = Thread({
+            try {
+                while (!stopped.get()) {
+                    val key = watchService.take()
+                    val directory = directories[key]
+                    val changed = key.pollEvents().any { event ->
+                        event.kind() == OVERFLOW ||
+                            event.kind() == ENTRY_CREATE ||
+                            event.kind() == ENTRY_DELETE ||
+                            event.kind() == ENTRY_MODIFY
+                    }
+                    if (changed && directory != null) {
+                        try {
+                            onChanged(directory)
+                        } catch (_: Exception) {
+                            // Observer failures must not terminate the watcher thread.
+                        }
+                    }
+                    if (!key.reset()) directories.remove(key)
+                    if (directories.isEmpty()) break
+                }
+            } catch (_: ClosedWatchServiceException) {
+                // Normal watcher shutdown.
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }, "Katana-directory-watch")
+        thread.isDaemon = true
+        thread.start()
+
+        return {
+            if (stopped.compareAndSet(false, true)) {
+                watchService.close()
+                thread.interrupt()
+            }
+        }
+    }
+
+    private fun moveAtomically(source: Path, destination: Path) {
+        try {
+            Files.move(source, destination, StandardCopyOption.ATOMIC_MOVE)
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(source, destination)
+        }
+    }
+
+    private fun windowsVolumes(): List<MountedVolume> =
+        File.listRoots().orEmpty()
+            .filter { it.isDirectory && it.canRead() }
+            .map { root ->
+                val displayName = runCatching {
+                    FileSystemView.getFileSystemView().getSystemDisplayName(root)
+                }.getOrNull().orEmpty().ifBlank { root.path }
+                MountedVolume(displayName, root.absolutePath)
+            }
+            .sortedBy { it.name.lowercase() }
+
+    private fun linuxVolumes(): List<MountedVolume> {
+        return runCatching { File("/proc/self/mounts").readLines() }
+            .getOrDefault(emptyList())
+            .mapNotNull { line ->
+                val mountPoint = line.split(Regex("\\s+")).getOrNull(1)
+                    ?.let(::decodeMountField)
+                    ?: return@mapNotNull null
+                val isUserVolume = mountPoint.startsWith("/media/") ||
+                    mountPoint.startsWith("/run/media/") ||
+                    mountPoint == "/mnt" || mountPoint.startsWith("/mnt/")
+                if (isUserVolume) File(mountPoint) else null
+            }
+            .filter { it.isDirectory && it.canRead() && !it.name.startsWith('.') }
+            .distinctBy { it.absolutePath }
+            .map { volume -> MountedVolume(volume.name, volume.absolutePath) }
+            .sortedWith(compareBy({ it.name.lowercase() }, { it.path }))
+    }
+
+    private fun macOSVolumes(): List<MountedVolume> =
+        File("/Volumes").listFiles().orEmpty()
+            .filter { !it.name.startsWith('.') }
+            .map { volume -> MountedVolume(volume.name, volume.absolutePath) }
+            .sortedWith(compareBy({ it.name.lowercase() }, { it.path }))
+
+    private fun decodeMountField(field: String): String =
+        Regex("\\\\([0-7]{3})").replace(field) { match ->
+            match.groupValues[1].toInt(8).toChar().toString()
+        }
+
+    private fun isWindows(): Boolean = System.getProperty("os.name").orEmpty().contains("win", ignoreCase = true)
+
+    private fun isMacOS(): Boolean = System.getProperty("os.name").orEmpty().contains("mac", ignoreCase = true)
+}

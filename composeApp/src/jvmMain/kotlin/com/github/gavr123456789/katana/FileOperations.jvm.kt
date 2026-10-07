@@ -1,0 +1,740 @@
+package com.github.gavr123456789.katana
+
+import com.github.gavr123456789.katana.utils.FileTypeRegistry
+import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.FileVisitResult
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.Paths
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
+import java.time.Instant
+import java.util.UUID
+import java.util.zip.ZipFile
+import java.nio.file.StandardOpenOption
+
+actual class FileOperationService actual constructor(trashDirectory: String?) {
+    actual val supportsArchiveExtraction: Boolean get() = true
+
+    private val trashRoot: Path = normalize(
+        trashDirectory ?: Paths.get(System.getProperty("user.home"), ".katana", "trash").toString()
+    )
+
+    actual fun plan(
+        operation: FileOperation,
+        sources: List<String>,
+        destinationDirectory: String?,
+        conflictPolicy: ConflictPolicy
+    ): FileOperationPlan {
+        val destination = destinationDirectory?.let(::normalize)
+        val validationErrors = mutableListOf<String>()
+        val conflicts = mutableListOf<String>()
+        val steps = mutableListOf<FileOperationStep>()
+        val plannedCopyDestinations = mutableSetOf<String>()
+
+        if (operation != FileOperation.DELETE && (destination == null || !Files.isDirectory(destination))) {
+            validationErrors += "Destination directory does not exist: ${destinationDirectory.orEmpty()}"
+        }
+
+        topLevelPaths(sources).forEach { source ->
+            if (!exists(source)) {
+                steps += FileOperationStep(
+                    source = source.toString(),
+                    skipReason = "Path does not exist: $source",
+                    isFailure = true
+                )
+                return@forEach
+            }
+
+            if (operation == FileOperation.DELETE) {
+                steps += FileOperationStep(source = source.toString())
+                return@forEach
+            }
+
+            if (destination == null) return@forEach
+            var target = destination.resolve(source.fileName).normalize()
+            if (samePath(source.parent, destination)) {
+                if (operation == FileOperation.COPY) {
+                    target = uniqueCopyDestination(target, plannedCopyDestinations)
+                } else {
+                    steps += FileOperationStep(
+                        source = source.toString(),
+                        destination = target.toString(),
+                        skipReason = "Already in destination: ${source.fileName}",
+                        isFailure = true
+                    )
+                    return@forEach
+                }
+            }
+            if (Files.isDirectory(source, LinkOption.NOFOLLOW_LINKS) && isSameOrDescendant(target, source)) {
+                steps += FileOperationStep(
+                    source = source.toString(),
+                    destination = target.toString(),
+                    skipReason = "Cannot ${operation.name.lowercase()} a directory into itself",
+                    isFailure = true
+                )
+                return@forEach
+            }
+
+            val conflict = exists(target)
+            if (conflict) conflicts += target.toString()
+            steps += FileOperationStep(
+                source = source.toString(),
+                destination = target.toString(),
+                conflict = conflict,
+                skipReason = if (conflict && conflictPolicy == ConflictPolicy.SKIP) {
+                    "Destination already exists: $target"
+                } else {
+                    null
+                }
+            )
+        }
+
+        return FileOperationPlan(
+            operation = operation,
+            destinationDirectory = destination?.toString(),
+            conflictPolicy = conflictPolicy,
+            steps = steps,
+            conflicts = conflicts,
+            validationErrors = validationErrors
+        )
+    }
+
+    actual fun execute(plan: FileOperationPlan): FileOperationResult {
+        if (plan.validationErrors.isNotEmpty()) {
+            return failedResult(plan.operation.name, plan.validationErrors)
+        }
+        if (plan.conflicts.isNotEmpty() && plan.conflictPolicy == ConflictPolicy.ASK) {
+            return failedResult(plan.operation.name, listOf("Name conflicts require a resolution policy"))
+        }
+
+        var successful = 0
+        var failed = 0
+        var skipped = 0
+        val failures = mutableListOf<FileOperationFailure>()
+        val warnings = mutableListOf<String>()
+        val mappings = linkedMapOf<String, String>()
+        val affectedDirectories = linkedSetOf<String>()
+
+        plan.steps.forEach { step ->
+            val source = normalize(step.source)
+            source.parent?.let { affectedDirectories += it.toString() }
+            step.destination?.let(::normalize)?.parent?.let { affectedDirectories += it.toString() }
+
+            if (step.conflict && plan.conflictPolicy == ConflictPolicy.SKIP) {
+                skipped++
+                return@forEach
+            }
+
+            if (step.skipReason != null) {
+                if (step.isFailure) {
+                    failed++
+                    failures += FileOperationFailure(step.source, step.skipReason)
+                } else {
+                    skipped++
+                }
+                return@forEach
+            }
+
+            val outcome = when (plan.operation) {
+                FileOperation.DELETE -> moveToTrash(source)
+                FileOperation.COPY -> transfer(
+                    source = source,
+                    destination = normalize(requireNotNull(step.destination)),
+                    move = false,
+                    replaceExisting = step.conflict && plan.conflictPolicy == ConflictPolicy.REPLACE
+                )
+                FileOperation.MOVE -> transfer(
+                    source = source,
+                    destination = normalize(requireNotNull(step.destination)),
+                    move = true,
+                    replaceExisting = step.conflict && plan.conflictPolicy == ConflictPolicy.REPLACE
+                )
+            }
+
+            if (outcome.error == null) {
+                successful++
+                warnings += outcome.warnings
+                outcome.destination?.let { mappings[source.toString()] = it.toString() }
+            } else {
+                failed++
+                failures += FileOperationFailure(step.source, outcome.error)
+            }
+        }
+
+        return FileOperationResult(
+            operation = plan.operation.name,
+            successful = successful,
+            failed = failed,
+            skipped = skipped,
+            failures = failures,
+            warnings = warnings,
+            pathMappings = mappings,
+            affectedDirectories = affectedDirectories
+        )
+    }
+
+    actual fun extractArchives(sources: List<String>): FileOperationResult {
+        var successful = 0
+        val failures = mutableListOf<FileOperationFailure>()
+        val affectedDirectories = linkedSetOf<String>()
+
+        sources.distinct().forEach { sourceText ->
+            val source = normalize(sourceText)
+            val parent = source.parent
+            if (parent != null) affectedDirectories += parent.toString()
+            if (!FileTypeRegistry.isExtractableArchive(source.fileName.toString())) {
+                failures += FileOperationFailure(sourceText, "Only ZIP archives can be extracted")
+                return@forEach
+            }
+            if (!Files.isRegularFile(source)) {
+                failures += FileOperationFailure(sourceText, "Archive does not exist or is not a regular file")
+                return@forEach
+            }
+            if (parent == null) {
+                failures += FileOperationFailure(sourceText, "Archive has no parent directory")
+                return@forEach
+            }
+
+            val archiveName = source.fileName.toString()
+            val destinationName = archiveName.dropLast(4).ifBlank { "Archive" }
+            val destination = parent.resolve(destinationName)
+            if (exists(destination)) {
+                failures += FileOperationFailure(sourceText, "Extraction folder already exists: $destination")
+                return@forEach
+            }
+            val staging = uniqueSibling(destination, ".katana-extract")
+            try {
+                Files.createDirectory(staging)
+                ZipFile(source.toFile()).use { zipFile ->
+                    val entries = zipFile.entries()
+                    while (entries.hasMoreElements()) {
+                        val entry = entries.nextElement()
+                        val entryName = entry.name.replace('\\', '/')
+                        if (entryName.startsWith('/') || '\u0000' in entryName) {
+                            throw IOException("Archive contains an unsafe path: ${entry.name}")
+                        }
+                        val segments = entryName.split('/').filter { it.isNotEmpty() && it != "." }
+                        if (segments.any { it == ".." }) {
+                            throw IOException("Archive contains a path outside its extraction folder: ${entry.name}")
+                        }
+                        if (segments.isEmpty()) continue
+                        val target = staging.resolve(segments.joinToString("/")).normalize()
+                        if (!target.startsWith(staging)) {
+                            throw IOException("Archive contains a path outside its extraction folder: ${entry.name}")
+                        }
+                        if (entry.isDirectory || entryName.endsWith('/')) {
+                            Files.createDirectories(target)
+                        } else {
+                            Files.createDirectories(requireNotNull(target.parent))
+                            zipFile.getInputStream(entry).use { input ->
+                                Files.newOutputStream(target, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { output ->
+                                    input.copyTo(output)
+                                }
+                            }
+                        }
+                    }
+                }
+                Files.move(staging, destination)
+                successful++
+            } catch (exception: Exception) {
+                runCatching { deletePermanently(staging) }
+                failures += FileOperationFailure(
+                    sourceText,
+                    "Could not extract archive: ${exception.message ?: exception::class.simpleName}"
+                )
+            }
+        }
+
+        return FileOperationResult(
+            operation = "EXTRACT",
+            successful = successful,
+            failed = failures.size,
+            failures = failures,
+            affectedDirectories = affectedDirectories
+        )
+    }
+
+    actual fun rename(targets: Map<String, String>): FileOperationResult {
+        val normalizedTargets = linkedMapOf<Path, Path>()
+        val validationErrors = mutableListOf<String>()
+        val destinationKeys = mutableSetOf<String>()
+
+        targets.forEach { (sourceText, destinationText) ->
+            val source = normalize(sourceText)
+            val destination = normalize(destinationText)
+            if (!exists(source)) validationErrors += "Path does not exist: $source"
+            if (!destinationKeys.add(comparisonKey(destination))) {
+                validationErrors += "More than one item would be renamed to: $destination"
+            }
+            normalizedTargets[source] = destination
+        }
+
+        val sourceKeys = normalizedTargets.keys.mapTo(mutableSetOf(), ::comparisonKey)
+        normalizedTargets.forEach { (source, destination) ->
+            if (source.toString() != destination.toString() &&
+                exists(destination) && comparisonKey(destination) !in sourceKeys
+            ) {
+                validationErrors += "Destination already exists: $destination"
+            }
+            if (source.parent != destination.parent) {
+                validationErrors += "Rename cannot move an item to another directory: $source"
+            }
+        }
+        if (validationErrors.isNotEmpty()) return failedResult("RENAME", validationErrors)
+
+        val staged = linkedMapOf<Path, Path>()
+        val committed = linkedMapOf<Path, Path>()
+        try {
+            normalizedTargets.forEach { (source, destination) ->
+                if (source.toString() == destination.toString()) return@forEach
+                val temporary = uniqueSibling(source, ".katana-rename")
+                movePath(source, temporary)
+                staged[source] = temporary
+            }
+            staged.forEach { (source, temporary) ->
+                val destination = requireNotNull(normalizedTargets[source])
+                movePath(temporary, destination)
+                committed[source] = destination
+            }
+        } catch (error: Exception) {
+            val rollbackWarnings = rollbackRenames(staged, committed)
+            return FileOperationResult(
+                operation = "RENAME",
+                failed = targets.size.coerceAtLeast(1),
+                failures = listOf(FileOperationFailure(message = error.message ?: "Rename failed")),
+                warnings = rollbackWarnings
+            )
+        }
+
+        val mappings = normalizedTargets.mapKeys { it.key.toString() }.mapValues { it.value.toString() }
+        return FileOperationResult(
+            operation = "RENAME",
+            successful = normalizedTargets.size,
+            pathMappings = mappings,
+            affectedDirectories = normalizedTargets.keys.mapNotNullTo(linkedSetOf()) { it.parent?.toString() }
+        )
+    }
+
+    actual fun createFile(
+        parentDirectory: String,
+        name: String,
+        conflictPolicy: ConflictPolicy
+    ): FileOperationResult = createItem(parentDirectory, name, conflictPolicy, directory = false)
+
+    actual fun createDirectory(
+        parentDirectory: String,
+        name: String,
+        conflictPolicy: ConflictPolicy
+    ): FileOperationResult = createItem(parentDirectory, name, conflictPolicy, directory = true)
+
+    actual fun restore(
+        trashedPath: String,
+        originalPath: String,
+        conflictPolicy: ConflictPolicy
+    ): FileOperationResult {
+        val source = normalize(trashedPath)
+        val destination = normalize(originalPath)
+        if (!exists(source)) return failedResult("RESTORE", listOf("Trashed item does not exist: $source"))
+        destination.parent?.let { Files.createDirectories(it) }
+        val hasConflict = exists(destination)
+        if (hasConflict && conflictPolicy == ConflictPolicy.ASK) {
+            return failedResult("RESTORE", listOf("Destination already exists: $destination"))
+        }
+        if (hasConflict && conflictPolicy == ConflictPolicy.SKIP) {
+            return FileOperationResult(operation = "RESTORE", skipped = 1)
+        }
+
+        val outcome = transfer(source, destination, move = true, replaceExisting = hasConflict)
+        if (outcome.error != null) return failedResult("RESTORE", listOf(outcome.error))
+        runCatching { Files.deleteIfExists(originSidecar(source)) }
+        return FileOperationResult(
+            operation = "RESTORE",
+            successful = 1,
+            warnings = outcome.warnings,
+            pathMappings = mapOf(source.toString() to destination.toString()),
+            affectedDirectories = setOfNotNull(source.parent?.toString(), destination.parent?.toString())
+        )
+    }
+
+    actual fun listTrash(): TrashListing {
+        if (!Files.exists(trashRoot)) return TrashListing()
+        return try {
+            val items = Files.list(trashRoot).use { paths ->
+                paths.map { path ->
+                        val metadata = originSidecar(path)
+                        if (!Files.isRegularFile(metadata)) return@map null
+                        val originalPath = Files.readString(metadata).trim()
+                        if (originalPath.isEmpty()) return@map null
+                        TrashedItem(
+                            trashedPath = path.toString(),
+                            originalPath = originalPath,
+                            deletedAtMillis = Files.getLastModifiedTime(path).toMillis()
+                        )
+                    }
+                    .filter { it != null }
+                    .map { it!! }
+                    .sorted(Comparator.comparingLong<TrashedItem> { it.deletedAtMillis }.reversed())
+                    .toList()
+            }
+            TrashListing(items = items)
+        } catch (error: Exception) {
+            TrashListing(error = error.message ?: "Could not read app trash")
+        }
+    }
+
+    private fun createItem(
+        parentDirectory: String,
+        name: String,
+        conflictPolicy: ConflictPolicy,
+        directory: Boolean
+    ): FileOperationResult {
+        val nameError = validateName(name)
+        if (nameError != null) return failedResult("CREATE", listOf(nameError))
+        val parent = normalize(parentDirectory)
+        if (!Files.isDirectory(parent)) return failedResult("CREATE", listOf("Parent directory does not exist: $parent"))
+        val destination = parent.resolve(name).normalize()
+        val conflict = exists(destination)
+        if (conflict && conflictPolicy == ConflictPolicy.ASK) {
+            return failedResult("CREATE", listOf("Destination already exists: $destination"))
+        }
+        if (conflict && conflictPolicy == ConflictPolicy.SKIP) {
+            return FileOperationResult(operation = "CREATE", skipped = 1)
+        }
+
+        val staging = uniqueSibling(destination, ".katana-create")
+        return try {
+            if (directory) Files.createDirectory(staging) else Files.createFile(staging)
+            val outcome = publishStaging(staging, destination, replaceExisting = conflict)
+            if (outcome.error == null) {
+                FileOperationResult(
+                    operation = "CREATE",
+                    successful = 1,
+                    warnings = outcome.warnings,
+                    pathMappings = mapOf("" to destination.toString()),
+                    affectedDirectories = setOf(parent.toString())
+                )
+            } else {
+                failedResult("CREATE", listOf(outcome.error))
+            }
+        } catch (error: Exception) {
+            runCatching { deletePermanently(staging) }
+            failedResult("CREATE", listOf(error.message ?: "Could not create $destination"))
+        }
+    }
+
+    private fun moveToTrash(source: Path): TransferOutcome {
+        return try {
+            Files.createDirectories(trashRoot)
+            val safeName = source.fileName.toString().replace("/", "_").replace("\\", "_")
+            val destination = trashRoot.resolve(
+                "${Instant.now().toEpochMilli()}-${UUID.randomUUID()}--$safeName"
+            )
+            val outcome = transfer(source, destination, move = true, replaceExisting = false)
+            if (outcome.error != null) return outcome
+            try {
+                Files.writeString(originSidecar(destination), source.toString())
+            } catch (error: Exception) {
+                val rollback = transfer(destination, source, move = true, replaceExisting = false)
+                return if (rollback.error == null) {
+                    TransferOutcome(error = "Could not record trash metadata; deletion was rolled back")
+                } else {
+                    TransferOutcome(
+                        destination = destination,
+                        error = "Could not record trash metadata and rollback failed: ${rollback.error}"
+                    )
+                }
+            }
+            TransferOutcome(destination = destination, warnings = outcome.warnings)
+        } catch (error: Exception) {
+            TransferOutcome(error = error.message ?: "Could not move $source to trash")
+        }
+    }
+
+    private fun transfer(
+        source: Path,
+        destination: Path,
+        move: Boolean,
+        replaceExisting: Boolean
+    ): TransferOutcome {
+        if (!exists(source)) return TransferOutcome(error = "Path does not exist: $source")
+        val parent = destination.parent ?: return TransferOutcome(error = "Destination has no parent: $destination")
+        if (!Files.isDirectory(parent)) return TransferOutcome(error = "Destination directory does not exist: $parent")
+        if (Files.isDirectory(source, LinkOption.NOFOLLOW_LINKS) && isSameOrDescendant(destination, source)) {
+            return TransferOutcome(error = "Cannot move or copy a directory into itself")
+        }
+
+        val staging = uniqueSibling(destination, ".katana-stage")
+        var sourceWasMoved = false
+        var sourceQuarantine: Path? = null
+        try {
+            if (move) {
+                sourceWasMoved = runCatching {
+                    movePath(source, staging)
+                    true
+                }.getOrDefault(false)
+            }
+            if (!sourceWasMoved) {
+                copyPath(source, staging)
+                if (manifest(source) != manifest(staging)) {
+                    deletePermanently(staging)
+                    return TransferOutcome(error = "Copy verification failed for $source")
+                }
+                if (move) {
+                    sourceQuarantine = uniqueSibling(source, ".katana-source")
+                    try {
+                        movePath(source, sourceQuarantine)
+                    } catch (error: Exception) {
+                        deletePermanently(staging)
+                        return TransferOutcome(
+                            error = error.message ?: "Could not stage move source: $source"
+                        )
+                    }
+                }
+            }
+
+            val publish = publishStaging(staging, destination, replaceExisting)
+            if (publish.error != null) {
+                rollbackStaging(source, staging, sourceWasMoved)
+                sourceQuarantine?.let { quarantine ->
+                    if (exists(quarantine)) runCatching { movePath(quarantine, source) }
+                }
+                return publish
+            }
+
+            val warnings = publish.warnings.toMutableList()
+            if (sourceQuarantine != null && exists(sourceQuarantine)) {
+                try {
+                    deletePermanently(sourceQuarantine)
+                } catch (_: Exception) {
+                    warnings += "Move succeeded, but source staging cleanup failed: $sourceQuarantine"
+                }
+            }
+            return TransferOutcome(destination = destination, warnings = warnings)
+        } catch (error: Exception) {
+            rollbackStaging(source, staging, sourceWasMoved)
+            sourceQuarantine?.let { quarantine ->
+                if (exists(quarantine)) runCatching { movePath(quarantine, source) }
+            }
+            return TransferOutcome(error = error.message ?: "Operation failed for $source")
+        }
+    }
+
+    private fun publishStaging(staging: Path, destination: Path, replaceExisting: Boolean): TransferOutcome {
+        var backup: Path? = null
+        try {
+            if (exists(destination)) {
+                if (!replaceExisting) return TransferOutcome(error = "Destination already exists: $destination")
+                backup = uniqueSibling(destination, ".katana-backup")
+                movePath(destination, backup)
+            }
+            movePath(staging, destination)
+        } catch (error: Exception) {
+            if (backup != null && exists(backup)) runCatching { movePath(backup, destination) }
+            return TransferOutcome(error = error.message ?: "Could not publish $destination")
+        }
+
+        if (backup == null) return TransferOutcome(destination = destination)
+        return try {
+            deletePermanently(backup)
+            TransferOutcome(destination = destination)
+        } catch (_: Exception) {
+            TransferOutcome(
+                destination = destination,
+                warnings = listOf("Operation succeeded, but backup cleanup failed: $backup")
+            )
+        }
+    }
+
+    private fun rollbackStaging(source: Path, staging: Path, sourceWasMoved: Boolean) {
+        if (!exists(staging)) return
+        if (sourceWasMoved) runCatching { movePath(staging, source) }
+        else runCatching { deletePermanently(staging) }
+    }
+
+    private fun rollbackRenames(staged: Map<Path, Path>, committed: Map<Path, Path>): List<String> {
+        val warnings = mutableListOf<String>()
+        committed.forEach { (source, destination) ->
+            val temporary = staged[source] ?: return@forEach
+            runCatching { movePath(destination, temporary) }
+                .onFailure { warnings += "Cannot uncommit $destination: ${it.message}" }
+        }
+        staged.forEach { (source, temporary) ->
+            if (exists(temporary)) {
+                runCatching { movePath(temporary, source) }
+                    .onFailure { warnings += "Cannot restore $source: ${it.message}" }
+            }
+        }
+        return warnings
+    }
+
+    private fun copyPath(source: Path, destination: Path) {
+        if (Files.isSymbolicLink(source)) {
+            Files.createSymbolicLink(destination, Files.readSymbolicLink(source))
+            return
+        }
+        if (!Files.isDirectory(source, LinkOption.NOFOLLOW_LINKS)) {
+            Files.copy(source, destination, StandardCopyOption.COPY_ATTRIBUTES)
+            return
+        }
+        Files.walkFileTree(source, object : SimpleFileVisitor<Path>() {
+            override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+                val target = destination.resolve(source.relativize(dir))
+                Files.createDirectory(target)
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                val target = destination.resolve(source.relativize(file))
+                if (Files.isSymbolicLink(file)) {
+                    Files.createSymbolicLink(target, Files.readSymbolicLink(file))
+                } else {
+                    Files.copy(file, target, StandardCopyOption.COPY_ATTRIBUTES)
+                }
+                return FileVisitResult.CONTINUE
+            }
+        })
+    }
+
+    private fun deletePermanently(path: Path) {
+        if (!exists(path)) return
+        if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+            Files.delete(path)
+            return
+        }
+        Files.walkFileTree(path, object : SimpleFileVisitor<Path>() {
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                Files.delete(file)
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun postVisitDirectory(dir: Path, exc: IOException?): FileVisitResult {
+                if (exc != null) throw exc
+                Files.delete(dir)
+                return FileVisitResult.CONTINUE
+            }
+        })
+    }
+
+    private fun manifest(path: Path): Map<String, String> {
+        val result = sortedMapOf<String, String>()
+        if (Files.isSymbolicLink(path)) {
+            result[""] = "link:${Files.readSymbolicLink(path)}"
+            return result
+        }
+        if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+            result[""] = "file:${Files.size(path)}"
+            return result
+        }
+        Files.walk(path).use { paths ->
+            paths.forEach { entry ->
+                val relative = path.relativize(entry).toString()
+                result[relative] = when {
+                    Files.isSymbolicLink(entry) -> "link:${Files.readSymbolicLink(entry)}"
+                    Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS) -> "directory"
+                    else -> "file:${Files.size(entry)}"
+                }
+            }
+        }
+        return result
+    }
+
+    private fun movePath(source: Path, destination: Path) {
+        try {
+            Files.move(source, destination, StandardCopyOption.ATOMIC_MOVE)
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(source, destination)
+        }
+    }
+
+    private fun topLevelPaths(paths: List<String>): List<Path> {
+        val seen = mutableSetOf<String>()
+        val normalized = paths.map(::normalize)
+            .filter { seen.add(comparisonKey(it)) }
+            .sortedBy { it.nameCount }
+        return normalized.filter { candidate ->
+            normalized.none { possibleParent ->
+                possibleParent != candidate &&
+                    possibleParent.nameCount < candidate.nameCount &&
+                    Files.isDirectory(possibleParent, LinkOption.NOFOLLOW_LINKS) &&
+                    isSameOrDescendant(candidate, possibleParent)
+            }
+        }
+    }
+
+    private fun uniqueCopyDestination(
+        destination: Path,
+        plannedDestinations: MutableSet<String>
+    ): Path {
+        val parent = requireNotNull(destination.parent)
+        val fileName = destination.fileName.toString()
+        val uniqueName = nextAvailableCopyName(fileName) { candidateName ->
+            val candidate = parent.resolve(candidateName)
+            exists(candidate) || comparisonKey(candidate) in plannedDestinations
+        }
+        val uniqueDestination = parent.resolve(uniqueName)
+        plannedDestinations += comparisonKey(uniqueDestination)
+        return uniqueDestination
+    }
+
+    private fun uniqueSibling(path: Path, prefix: String): Path {
+        val parent = requireNotNull(path.parent) { "Path has no parent: $path" }
+        var candidate: Path
+        do {
+            candidate = parent.resolve("$prefix-${UUID.randomUUID()}")
+        } while (exists(candidate))
+        return candidate
+    }
+
+    private fun validateName(name: String): String? {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return "Name cannot be empty"
+        if (trimmed == "." || trimmed == "..") return "This name is reserved"
+        if ('/' in trimmed || '\\' in trimmed) return "Name cannot contain path separators"
+        if (isWindows()) {
+            if (trimmed.any { it in "<>:\"|?*" }) return "Name contains a character that is not allowed on Windows"
+            if (trimmed.endsWith('.') || trimmed.endsWith(' ')) return "Windows names cannot end with a dot or space"
+        }
+        return null
+    }
+
+    private fun originSidecar(trashedPath: Path): Path =
+        trashedPath.resolveSibling("${trashedPath.fileName}.katana-origin")
+
+    private fun normalize(path: String): Path = Paths.get(path).toAbsolutePath().normalize()
+
+    private fun comparisonKey(path: Path): String =
+        if (isCaseInsensitivePlatform()) path.toString().lowercase() else path.toString()
+
+    private fun samePath(left: Path?, right: Path?): Boolean =
+        left != null && right != null && comparisonKey(left) == comparisonKey(right)
+
+    private fun isSameOrDescendant(candidate: Path, parent: Path): Boolean {
+        val candidateKey = comparisonKey(candidate)
+        val parentKey = comparisonKey(parent)
+        val separator = parent.fileSystem.separator
+        return candidateKey == parentKey || candidateKey.startsWith(parentKey.trimEnd(separator.single()) + separator)
+    }
+
+    private fun exists(path: Path): Boolean = Files.exists(path, LinkOption.NOFOLLOW_LINKS)
+
+    private fun isCaseInsensitivePlatform(): Boolean = isWindows() ||
+        System.getProperty("os.name").lowercase().contains("mac")
+
+    private fun isWindows(): Boolean = System.getProperty("os.name").lowercase().contains("win")
+
+    private fun failedResult(operation: String, messages: List<String>): FileOperationResult = FileOperationResult(
+        operation = operation,
+        failed = messages.size.coerceAtLeast(1),
+        failures = messages.map { FileOperationFailure(message = it) }
+    )
+
+    private data class TransferOutcome(
+        val destination: Path? = null,
+        val error: String? = null,
+        val warnings: List<String> = emptyList()
+    )
+}

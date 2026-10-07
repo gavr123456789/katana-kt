@@ -1,0 +1,41 @@
+package com.github.gavr123456789.katana
+
+import com.github.gavr123456789.katana.models.ColumnType
+import com.github.gavr123456789.katana.models.FileSystemItem
+import com.github.gavr123456789.katana.models.FinderState
+import com.github.gavr123456789.katana.utils.sortItems
+
+/** Refreshes only matching directory columns and keeps each tree's selected row by path. */
+fun refreshNavigationTreeDirectories(
+    state: FinderState,
+    changedPaths: Set<String>,
+    listDirectory: (String) -> List<FileSystemItem>
+): FinderState {
+    val normalizedPaths = changedPaths.mapTo(mutableSetOf(), ::normalizeDirectoryListingPath)
+    if (normalizedPaths.isEmpty()) return state
+
+    val nextTrees = state.navigationTrees.map { tree ->
+        val nextColumns = tree.columns.toMutableList()
+        val nextSelectedIndices = tree.selectedIndices.toMutableList()
+        tree.columns.forEachIndexed { index, column ->
+            if (column is ColumnType.Directory &&
+                normalizeDirectoryListingPath(column.data.path) in normalizedPaths
+            ) {
+                val selectedPath = column.data.items
+                    .getOrNull(tree.selectedIndices.getOrElse(index) { -1 })
+                    ?.path
+                val items = sortItems(
+                    listDirectory(column.data.path),
+                    column.data.sortType,
+                    column.data.sortOrder
+                )
+                nextColumns[index] = ColumnType.Directory(column.data.copy(items = items))
+                nextSelectedIndices[index] = selectedPath?.let { path ->
+                    items.indexOfFirst { it.path == path }
+                } ?: -1
+            }
+        }
+        tree.copy(columns = nextColumns, selectedIndices = nextSelectedIndices)
+    }
+    return state.copyWithNavigationTrees(nextTrees)
+}

@@ -1,0 +1,57 @@
+package com.github.gavr123456789.katana.data
+
+import kotlinx.serialization.Serializable
+import com.github.gavr123456789.katana.models.SelectionAnchor
+import com.github.gavr123456789.katana.models.TerminalData
+
+@Serializable
+data class AppState(
+    val sessions: List<SessionState> = emptyList(),
+    val terminalStates: Map<String, TerminalData> = emptyMap()
+)
+
+@Serializable
+data class SessionState(
+    val id: String,
+    val parentId: String? = null,
+    val currentPath: String,
+    val activeDirectoryPath: String? = null,
+    val expandedPaths: List<String> = emptyList(), // Deprecated, use columns
+    val columns: List<SavedColumn> = emptyList(),
+    val terminalHistories: Map<String, List<String>> = emptyMap(),
+    val lastActive: Long,
+    val tabs: List<String> = emptyList(), // Future use
+    val musicPlayerState: MusicPlayerState? = null, // Future use
+    val expandedPreviewPath: String? = null,
+    val textEditorDrafts: Map<String, String> = emptyMap(),
+    val selectedPaths: Set<String> = emptySet(),
+    val selectionAnchor: SelectionAnchor? = null,
+    val activeTreeIndex: Int? = null,
+    val activeTreeId: Long? = null,
+    val expandedPreviewTreeId: Long? = null
+)
+
+@Serializable
+enum class SavedColumnType {
+    DIRECTORY, IMAGE, AUDIO, TEXT, PDF, TERMINAL
+}
+
+@Serializable
+data class SavedColumn(
+    val type: SavedColumnType,
+    val path: String,
+    val history: List<String> = emptyList(),
+    val commandHistory: List<String> = emptyList(),
+    val isPinned: Boolean = false,
+    val playbackPositionMs: Long = 0L,
+    val selectedItemPath: String? = null,
+    val treeId: Long? = null,
+    val widthDp: Float? = null
+)
+
+@Serializable
+data class MusicPlayerState(
+    val currentFile: String,
+    val positionMs: Long,
+    val isPlaying: Boolean
+)

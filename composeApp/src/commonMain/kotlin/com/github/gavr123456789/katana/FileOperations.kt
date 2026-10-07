@@ -1,0 +1,163 @@
+package com.github.gavr123456789.katana
+
+enum class FileOperation {
+    COPY,
+    MOVE,
+    DELETE
+}
+
+enum class ConflictPolicy {
+    ASK,
+    REPLACE,
+    SKIP
+}
+
+data class FileOperationStep(
+    val source: String,
+    val destination: String? = null,
+    val conflict: Boolean = false,
+    val skipReason: String? = null,
+    val isFailure: Boolean = false
+)
+
+data class FileOperationPlan(
+    val operation: FileOperation,
+    val destinationDirectory: String? = null,
+    val conflictPolicy: ConflictPolicy = ConflictPolicy.ASK,
+    val steps: List<FileOperationStep> = emptyList(),
+    val conflicts: List<String> = emptyList(),
+    val validationErrors: List<String> = emptyList()
+) {
+    val isReady: Boolean
+        get() = validationErrors.isEmpty() &&
+            (conflicts.isEmpty() || conflictPolicy != ConflictPolicy.ASK)
+}
+
+data class FileOperationFailure(
+    val source: String? = null,
+    val message: String
+)
+
+data class FileOperationResult(
+    val operation: String,
+    val successful: Int = 0,
+    val failed: Int = 0,
+    val skipped: Int = 0,
+    val failures: List<FileOperationFailure> = emptyList(),
+    val warnings: List<String> = emptyList(),
+    val pathMappings: Map<String, String> = emptyMap(),
+    val affectedDirectories: Set<String> = emptySet()
+) {
+    val isSuccess: Boolean
+        get() = failed == 0
+
+    fun summary(): String = buildString {
+        append(operation.lowercase().replaceFirstChar { it.uppercase() })
+        append(": $successful successful")
+        if (skipped > 0) append(", $skipped skipped")
+        if (failed > 0) append(", $failed failed")
+        if (warnings.isNotEmpty()) append(", ${warnings.size} warnings")
+    }
+}
+
+data class TrashedItem(
+    val trashedPath: String,
+    val originalPath: String,
+    val deletedAtMillis: Long
+)
+
+data class TrashListing(
+    val items: List<TrashedItem> = emptyList(),
+    val error: String? = null
+)
+
+/** Maps a path through the most specific matching source path, including descendants. */
+fun remapFilePath(path: String, mappings: Map<String, String>): String {
+    val match = mappings.entries
+        .filter { (source, _) -> isPathAtOrBelow(path, source) }
+        .maxByOrNull { it.key.length }
+        ?: return path
+    return match.value + path.substring(match.key.length)
+}
+
+fun isPathAtOrBelow(path: String, parent: String): Boolean {
+    if (path == parent) return true
+    val separator = if ('\\' in parent && '/' !in parent) '\\' else '/'
+    val prefix = if (parent.endsWith(separator)) parent else "$parent$separator"
+    return path.startsWith(prefix)
+}
+
+internal fun nextAvailableCopyName(
+    fileName: String,
+    candidateExists: (String) -> Boolean
+): String {
+    val extensionStart = fileName.lastIndexOf('.').takeIf { it > 0 } ?: fileName.length
+    val stem = fileName.substring(0, extensionStart)
+    val extension = fileName.substring(extensionStart)
+    val lastSpace = stem.lastIndexOf(' ')
+    val lastToken = stem.substring(lastSpace + 1)
+    val hasNumberSuffix = lastSpace >= 0 && lastToken.isNotEmpty() && lastToken.all { it in '0'..'9' }
+    val baseName = if (hasNumberSuffix) stem.substring(0, lastSpace) else stem
+    var number = if (hasNumberSuffix) incrementCopyNumber(lastToken) else "2"
+
+    while (true) {
+        val candidate = "$baseName $number$extension"
+        if (!candidateExists(candidate)) return candidate
+        number = incrementCopyNumber(number)
+    }
+}
+
+private fun incrementCopyNumber(number: String): String {
+    val digits = number.trimStart('0').ifEmpty { "0" }.toCharArray()
+    var index = digits.lastIndex
+    while (index >= 0 && digits[index] == '9') {
+        digits[index] = '0'
+        index--
+    }
+    if (index < 0) return "1${digits.concatToString()}"
+    digits[index] = (digits[index].code + 1).toChar()
+    return digits.concatToString()
+}
+
+/** Removes duplicate and nested paths so one selected directory represents its descendants. */
+fun topLevelFilePaths(paths: List<String>): List<String> {
+    val uniquePaths = paths.distinct()
+    return uniquePaths.filter { path ->
+        uniquePaths.none { parent -> parent != path && isPathAtOrBelow(path, parent) }
+    }
+}
+
+expect class FileOperationService(trashDirectory: String? = null) {
+    val supportsArchiveExtraction: Boolean
+
+    fun plan(
+        operation: FileOperation,
+        sources: List<String>,
+        destinationDirectory: String? = null,
+        conflictPolicy: ConflictPolicy = ConflictPolicy.ASK
+    ): FileOperationPlan
+
+    fun execute(plan: FileOperationPlan): FileOperationResult
+    fun rename(targets: Map<String, String>): FileOperationResult
+    fun createFile(
+        parentDirectory: String,
+        name: String,
+        conflictPolicy: ConflictPolicy = ConflictPolicy.ASK
+    ): FileOperationResult
+
+    fun createDirectory(
+        parentDirectory: String,
+        name: String,
+        conflictPolicy: ConflictPolicy = ConflictPolicy.ASK
+    ): FileOperationResult
+
+    fun restore(
+        trashedPath: String,
+        originalPath: String,
+        conflictPolicy: ConflictPolicy = ConflictPolicy.ASK
+    ): FileOperationResult
+
+    fun listTrash(): TrashListing
+
+    fun extractArchives(sources: List<String>): FileOperationResult
+}
