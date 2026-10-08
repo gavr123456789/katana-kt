@@ -19,6 +19,7 @@ import java.nio.file.StandardWatchEventKinds.ENTRY_MODIFY
 import java.nio.file.StandardWatchEventKinds.OVERFLOW
 import java.nio.file.WatchKey
 import java.util.UUID
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.filechooser.FileSystemView
 
@@ -100,6 +101,19 @@ actual class FileSystemProvider {
     }
 
     actual fun readBytes(path: String): ByteArray = File(path).readBytes()
+
+    actual fun contentIdentity(path: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        File(path).inputStream().buffered().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return contentIdentityFromDigest(digest.digest())
+    }
 
     actual fun writeText(path: String, text: String): Boolean {
         val target = File(path).toPath().toAbsolutePath().normalize()

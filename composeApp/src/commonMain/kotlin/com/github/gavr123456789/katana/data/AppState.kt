@@ -7,7 +7,8 @@ import com.github.gavr123456789.katana.models.TerminalData
 @Serializable
 data class AppState(
     val sessions: List<SessionState> = emptyList(),
-    val terminalStates: Map<String, TerminalData> = emptyMap()
+    val terminalStates: Map<String, TerminalData> = emptyMap(),
+    val mediaProgress: Map<String, MediaProgress> = emptyMap()
 )
 
 @Serializable
@@ -48,6 +49,23 @@ data class SavedColumn(
     val treeId: Long? = null,
     val widthDp: Float? = null
 )
+
+@Serializable
+data class MediaProgress(
+    val audioPositionMs: Long? = null,
+    val fb2PageIndex: Int? = null,
+    val fb2CharacterOffset: Int? = null,
+    val pdfPageIndex: Int? = null,
+    val pdfScrollOffsetPx: Int? = null
+) {
+    fun merge(update: MediaProgress): MediaProgress = copy(
+        audioPositionMs = update.audioPositionMs ?: audioPositionMs,
+        fb2PageIndex = update.fb2PageIndex ?: fb2PageIndex,
+        fb2CharacterOffset = update.fb2CharacterOffset ?: fb2CharacterOffset,
+        pdfPageIndex = update.pdfPageIndex ?: pdfPageIndex,
+        pdfScrollOffsetPx = update.pdfScrollOffsetPx ?: pdfScrollOffsetPx
+    )
+}
 
 @Serializable
 data class MusicPlayerState(

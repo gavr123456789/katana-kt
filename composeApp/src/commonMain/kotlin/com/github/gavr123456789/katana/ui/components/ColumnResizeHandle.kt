@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.github.gavr123456789.katana.models.NavigationColumnIdentity
 
@@ -22,6 +23,7 @@ import com.github.gavr123456789.katana.models.NavigationColumnIdentity
 fun ColumnResizeHandle(
     identity: NavigationColumnIdentity,
     modifier: Modifier = Modifier,
+    verticalInset: Dp = 0.dp,
     onDragStart: () -> Unit,
     onDragEnd: () -> Unit,
     onResize: (Float) -> Unit
@@ -59,10 +61,11 @@ fun ColumnResizeHandle(
         Canvas(Modifier.fillMaxSize()) {
             val strokeWidth = 2.dp.toPx()
             val centerX = size.width / 2f
+            val inset = verticalInset.toPx().coerceAtMost(size.height / 2f)
             drawLine(
                 color = lineColor,
-                start = Offset(centerX, 0f),
-                end = Offset(centerX, size.height),
+                start = Offset(centerX, inset),
+                end = Offset(centerX, size.height - inset),
                 strokeWidth = strokeWidth
             )
         }

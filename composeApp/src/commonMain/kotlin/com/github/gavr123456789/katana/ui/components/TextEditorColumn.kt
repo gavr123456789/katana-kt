@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.TextFieldValue
 import com.github.gavr123456789.katana.FileSystemProvider
+import com.github.gavr123456789.katana.data.MediaProgress
 import com.github.gavr123456789.katana.ui.UiDimensions
 import com.github.gavr123456789.katana.models.PreviewColumnKeyboardCommand
 import com.github.gavr123456789.katana.models.previewColumnKeyboardCommand
@@ -57,6 +58,8 @@ fun TextEditorColumn(
     dimensions: UiDimensions,
     shape: Shape,
     draft: TextEditorDraft? = null,
+    savedMediaProgress: Map<String, MediaProgress> = emptyMap(),
+    onMediaProgressChanged: (String, MediaProgress) -> Unit = { _, _ -> },
     treeIndex: Int,
     onTreeDragChanged: (Int, Float, Boolean) -> Unit,
     onDraftChange: (path: String, text: String, isDirty: Boolean) -> Unit = { _, _, _ -> },
@@ -84,7 +87,9 @@ fun TextEditorColumn(
             onCloseRequest = onCloseRequest,
             onDuplicateRequest = onDuplicateRequest,
             canClose = canClose,
-            keyboardShortcutsEnabled = keyboardShortcutsEnabled
+            keyboardShortcutsEnabled = keyboardShortcutsEnabled,
+            savedMediaProgress = savedMediaProgress,
+            onMediaProgressChanged = onMediaProgressChanged
         )
         return
     }

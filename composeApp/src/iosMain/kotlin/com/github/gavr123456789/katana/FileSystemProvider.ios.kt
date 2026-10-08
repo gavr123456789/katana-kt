@@ -18,7 +18,9 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.usePinned
 import platform.posix.fclose
+import platform.posix.ferror
 import platform.posix.fopen
+import platform.posix.fread
 import platform.posix.fwrite
 import platform.posix.rename
 import platform.posix.stat
@@ -155,6 +157,28 @@ actual class FileSystemProvider {
             }
         }
         return bytes
+    }
+
+    actual fun contentIdentity(path: String): String {
+        if (!IOSFolderAccess.canAccess(path)) error("The selected file is unavailable.")
+        val file = fopen(path, "rb") ?: error("The selected file is unavailable.")
+        val digest = ContentSha256()
+        try {
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = buffer.usePinned { pinned ->
+                    fread(pinned.addressOf(0), 1uL, buffer.size.convert(), file)
+                }
+                if (count == 0uL) {
+                    if (ferror(file) != 0) error("The selected file could not be read.")
+                    break
+                }
+                digest.update(buffer, length = count.toInt())
+            }
+        } finally {
+            fclose(file)
+        }
+        return contentIdentityFromDigest(digest.digest())
     }
 
     actual fun writeText(path: String, text: String): Boolean {

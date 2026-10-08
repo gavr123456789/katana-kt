@@ -72,6 +72,14 @@ class KatanaDatabase(
         save(currentState.copy(sessions = newSessions))
     }
 
+    fun updateMediaProgress(mediaProgress: Map<String, MediaProgress>) {
+        val currentState = load()
+        val mergedProgress = currentState.mediaProgress + mediaProgress
+        if (mergedProgress != currentState.mediaProgress) {
+            save(currentState.copy(mediaProgress = mergedProgress))
+        }
+    }
+
     fun getMostRecentSession(): SessionState? {
         return load().sessions.maxByOrNull { it.lastActive }
     }

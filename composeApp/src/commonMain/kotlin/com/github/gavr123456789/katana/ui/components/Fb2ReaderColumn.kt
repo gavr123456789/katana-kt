@@ -3,6 +3,7 @@ package com.github.gavr123456789.katana.ui.components
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,7 +28,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -54,6 +58,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.github.gavr123456789.katana.FileSystemProvider
+import com.github.gavr123456789.katana.contentIdentity
+import com.github.gavr123456789.katana.data.MediaProgress
 import com.github.gavr123456789.katana.models.PreviewColumnKeyboardCommand
 import com.github.gavr123456789.katana.models.previewColumnKeyboardCommand
 import com.github.gavr123456789.katana.ui.UiDimensions
@@ -62,12 +68,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private const val MAX_PAGE_CHARACTERS = 1000
+private val FB2_PARAGRAPH_SEPARATOR = Regex("\n\\s*\n+")
 
 private data class Fb2Book(
     val title: String,
     val authors: String?,
-    val pages: List<String>,
+    val content: String,
     val isComplete: Boolean
+)
+
+private data class Fb2Page(
+    val startOffset: Int,
+    val text: String
 )
 
 private data class Fb2Source(
@@ -77,8 +89,9 @@ private data class Fb2Source(
 )
 
 private data class Fb2InitialPage(
+    val identity: String,
     val source: Fb2Source,
-    val firstPage: String
+    val initialContent: String
 )
 
 private data class Fb2LoadState(
@@ -106,32 +119,51 @@ fun Fb2ReaderColumn(
     onCloseRequest: (() -> Unit)?,
     onDuplicateRequest: (() -> Unit)?,
     canClose: Boolean,
-    keyboardShortcutsEnabled: Boolean
+    keyboardShortcutsEnabled: Boolean,
+    savedMediaProgress: Map<String, MediaProgress>,
+    onMediaProgressChanged: (String, MediaProgress) -> Unit
 ) {
     var loadState by remember(path) { mutableStateOf(Fb2LoadState()) }
     var pageIndex by remember(path) { mutableIntStateOf(0) }
+    var pageCount by remember(path) { mutableIntStateOf(1) }
+    var characterOffset by remember(path) { mutableIntStateOf(0) }
+    var currentPageCharacterOffset by remember(path) { mutableIntStateOf(0) }
+    var pageOffsets by remember(path) { mutableStateOf(listOf(0)) }
+    var fileIdentity by remember(path) { mutableStateOf<String?>(null) }
     val focusRequester = remember(path) { FocusRequester() }
     val book = loadState.book
 
     LaunchedEffect(path, fileSystemProvider) {
         loadState = Fb2LoadState()
         pageIndex = 0
+        pageCount = 1
+        characterOffset = 0
+        currentPageCharacterOffset = 0
+        pageOffsets = listOf(0)
+        fileIdentity = null
         try {
             val initial = withContext(Dispatchers.Default) {
-                val source = extractFb2Source(fileSystemProvider.readText(path), fileName)
-                Fb2InitialPage(source, extractFirstFb2Page(source.bodyMarkup))
+                val bytes = fileSystemProvider.readBytes(path)
+                val identity = contentIdentity(bytes)
+                val source = extractFb2Source(bytes.decodeToString(), fileName)
+                Fb2InitialPage(identity, source, extractFirstFb2Page(source.bodyMarkup))
             }
             loadState = Fb2LoadState(
                 book = Fb2Book(
                     title = initial.source.title,
                     authors = initial.source.authors,
-                    pages = listOf(initial.firstPage),
+                    content = initial.initialContent,
                     isComplete = false
                 )
             )
+            fileIdentity = initial.identity
             focusRequester.requestFocus()
             withFrameNanos { }
             val book = withContext(Dispatchers.Default) { parseFb2(initial.source) }
+            val savedProgress = savedMediaProgress[initial.identity]
+            pageIndex = (savedProgress?.fb2PageIndex ?: 0).coerceAtLeast(0)
+            characterOffset = savedProgress?.fb2CharacterOffset
+                ?: (savedProgress?.fb2PageIndex ?: 0) * MAX_PAGE_CHARACTERS
             loadState = Fb2LoadState(isLoading = false, book = book)
         } catch (error: CancellationException) {
             throw error
@@ -140,9 +172,24 @@ fun Fb2ReaderColumn(
         }
     }
 
+    LaunchedEffect(fileIdentity, pageIndex, currentPageCharacterOffset, book?.isComplete) {
+        val identity = fileIdentity ?: return@LaunchedEffect
+        if (book?.isComplete == true) {
+            onMediaProgressChanged(
+                identity,
+                MediaProgress(
+                    fb2PageIndex = pageIndex,
+                    fb2CharacterOffset = currentPageCharacterOffset
+                )
+            )
+        }
+    }
+
     val movePage: (Int) -> Unit = { change ->
-        val lastIndex = (book?.pages?.lastIndex ?: 0).coerceAtLeast(0)
-        pageIndex = (pageIndex + change).coerceIn(0, lastIndex)
+        val lastIndex = (pageCount - 1).coerceAtLeast(0)
+        val nextPageIndex = (pageIndex + change).coerceIn(0, lastIndex)
+        pageIndex = nextPageIndex
+        characterOffset = pageOffsets.getOrElse(nextPageIndex) { currentPageCharacterOffset }
     }
 
     val onPreviewKeyEvent: (KeyEvent) -> Boolean = { event ->
@@ -243,26 +290,67 @@ fun Fb2ReaderColumn(
             when {
                 book != null -> {
                     Column(Modifier.fillMaxSize()) {
-                        Column(
-                            modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
-                        ) {
-                            if (!book.authors.isNullOrBlank()) {
-                                Text(
-                                    text = book.authors,
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                        if (!book.authors.isNullOrBlank()) {
+                            Text(
+                                text = book.authors,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                            val density = LocalDensity.current
+                            val bodyStyle = MaterialTheme.typography.bodyLarge.copy(
+                                fontFamily = FontFamily.Serif,
+                                lineHeight = MaterialTheme.typography.bodyLarge.lineHeight * 1.35f
+                            )
+                            val fontSizePx = with(density) { bodyStyle.fontSize.toPx() }.coerceAtLeast(1f)
+                            val lineHeightPx = with(density) { bodyStyle.lineHeight.toPx() }.coerceAtLeast(1f)
+                            val contentWidthPx = with(density) {
+                                maxWidth.toPx() - 40.dp.toPx()
+                            }.coerceAtLeast(fontSizePx)
+                            val contentHeightPx = with(density) {
+                                maxHeight.toPx() - 24.dp.toPx()
+                            }.coerceAtLeast(lineHeightPx)
+                            val charactersPerLine = (contentWidthPx / (fontSizePx * 0.52f))
+                                .toInt()
+                                .coerceAtLeast(1)
+                            val linesPerPage = (contentHeightPx / lineHeightPx)
+                                .toInt()
+                                .coerceAtLeast(1)
+                            val averageParagraphLength = remember(book.content) {
+                                averageFb2ParagraphLength(book.content)
                             }
-                            SelectionContainer {
-                                Text(
-                                    text = book.pages[pageIndex],
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-                                    style = MaterialTheme.typography.bodyLarge.copy(
-                                        fontFamily = FontFamily.Serif,
-                                        lineHeight = MaterialTheme.typography.bodyLarge.lineHeight * 1.35f
+                            val estimatedCharactersPerPage = linesPerPage.toFloat() /
+                                (1f / charactersPerLine + 1f / averageParagraphLength)
+                            val pageCharacterLimit = (estimatedCharactersPerPage * 0.9f)
+                                .toInt()
+                                .coerceAtLeast(100)
+                            val pages = remember(book.content, pageCharacterLimit) {
+                                paginateFb2(book.content, pageCharacterLimit)
+                            }
+                            val visiblePageIndex = if (book.isComplete) {
+                                pages.indexOfLast { it.startOffset <= characterOffset }.coerceAtLeast(0)
+                            } else {
+                                pageIndex.coerceIn(0, pages.lastIndex)
+                            }
+                            SideEffect {
+                                pageCount = pages.size
+                                pageIndex = visiblePageIndex
+                                pageOffsets = pages.map(Fb2Page::startOffset)
+                                currentPageCharacterOffset = pages[visiblePageIndex].startOffset
+                                if (characterOffset > book.content.length) characterOffset = book.content.length
+                            }
+                            key(pageCharacterLimit, visiblePageIndex) {
+                                SelectionContainer(
+                                    Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                                ) {
+                                    Text(
+                                        text = pages[visiblePageIndex].text,
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                                        style = bodyStyle
                                     )
-                                )
+                                }
                             }
                         }
                         HorizontalDivider()
@@ -276,7 +364,7 @@ fun Fb2ReaderColumn(
                             }
                             Text(
                                 text = if (book.isComplete) {
-                                    "${pageIndex + 1} / ${book.pages.size}"
+                                    "${pageIndex + 1} / $pageCount"
                                 } else {
                                     "${pageIndex + 1} / …"
                                 },
@@ -284,7 +372,7 @@ fun Fb2ReaderColumn(
                             )
                             IconButton(
                                 onClick = { movePage(1) },
-                                enabled = book.isComplete && pageIndex < book.pages.lastIndex
+                                enabled = book.isComplete && pageIndex < pageCount - 1
                             ) {
                                 Icon(Icons.Filled.ChevronRight, contentDescription = "Next page")
                             }
@@ -338,7 +426,7 @@ private fun extractFb2Source(xml: String, fileName: String): Fb2Source {
 private fun parseFb2(source: Fb2Source): Fb2Book {
     val content = fb2MarkupToText(source.bodyMarkup)
     require(content.isNotBlank()) { "This FB2 file contains no readable text" }
-    return Fb2Book(source.title, source.authors, paginateFb2(content), isComplete = true)
+    return Fb2Book(source.title, source.authors, content, isComplete = true)
 }
 
 private fun extractFirstFb2Page(markup: String): String {
@@ -346,7 +434,7 @@ private fun extractFirstFb2Page(markup: String): String {
     while (true) {
         val content = fb2MarkupToText(markup.substring(0, prefixLength))
         if (content.isNotBlank() && (content.length >= MAX_PAGE_CHARACTERS || prefixLength == markup.length)) {
-            return paginateFb2(content).first()
+            return paginateFb2(content).first().text
         }
         if (prefixLength == markup.length) {
             require(content.isNotBlank()) { "This FB2 file contains no readable text" }
@@ -458,26 +546,60 @@ private fun codePointToString(codePoint: Int): String = when {
     else -> "�"
 }
 
-private fun paginateFb2(content: String): List<String> {
-    val paragraphs = content.split(Regex("\n\\s*\n+"))
-        .map(String::trim)
-        .filter(String::isNotEmpty)
-    val pages = mutableListOf<String>()
-    var currentPage = ""
-    paragraphs.forEach { paragraph ->
-        val chunks = if (paragraph.length <= MAX_PAGE_CHARACTERS) {
-            listOf(paragraph)
-        } else {
-            paragraph.chunked(MAX_PAGE_CHARACTERS)
+private fun paginateFb2(
+    content: String,
+    pageCharacterLimit: Int = MAX_PAGE_CHARACTERS
+): List<Fb2Page> {
+    val safePageCharacterLimit = pageCharacterLimit.coerceAtLeast(100)
+    val paragraphs = mutableListOf<Pair<Int, String>>()
+    var paragraphStart = 0
+    fun addParagraph(startIndex: Int, endIndex: Int) {
+        var start = startIndex
+        var end = endIndex
+        while (start < end && content[start].isWhitespace()) start++
+        while (end > start && content[end - 1].isWhitespace()) end--
+        if (start < end) paragraphs += start to content.substring(start, end)
+    }
+    FB2_PARAGRAPH_SEPARATOR.findAll(content).forEach { match ->
+        addParagraph(paragraphStart, match.range.first)
+        paragraphStart = match.range.last + 1
+    }
+    addParagraph(paragraphStart, content.length)
+
+    val chunks = mutableListOf<Fb2Page>()
+    paragraphs.forEach { (startOffset, paragraph) ->
+        var chunkStart = 0
+        while (paragraph.length - chunkStart > safePageCharacterLimit) {
+            var chunkEnd = chunkStart + safePageCharacterLimit
+            val wordBreak = paragraph.lastIndexOf(' ', chunkEnd)
+            if (wordBreak > chunkStart + safePageCharacterLimit / 2) chunkEnd = wordBreak
+            var chunkTextEnd = chunkEnd
+            while (chunkTextEnd > chunkStart && paragraph[chunkTextEnd - 1].isWhitespace()) chunkTextEnd--
+            chunks += Fb2Page(startOffset + chunkStart, paragraph.substring(chunkStart, chunkTextEnd))
+            chunkStart = chunkEnd
+            while (chunkStart < paragraph.length && paragraph[chunkStart].isWhitespace()) chunkStart++
         }
-        chunks.forEach { chunk ->
-            if (currentPage.isNotEmpty() && currentPage.length + chunk.length + 2 > MAX_PAGE_CHARACTERS) {
-                pages += currentPage
-                currentPage = ""
-            }
-            currentPage = if (currentPage.isEmpty()) chunk else "$currentPage\n\n$chunk"
+        if (chunkStart < paragraph.length) {
+            chunks += Fb2Page(startOffset + chunkStart, paragraph.substring(chunkStart).trim())
         }
     }
-    if (currentPage.isNotEmpty()) pages += currentPage
-    return pages.ifEmpty { listOf(content) }
+
+    val pages = mutableListOf<Fb2Page>()
+    var currentPage = ""
+    var currentPageStartOffset = 0
+    chunks.forEach { chunk ->
+        if (currentPage.isNotEmpty() && currentPage.length + chunk.text.length + 2 > safePageCharacterLimit) {
+            pages += Fb2Page(currentPageStartOffset, currentPage)
+            currentPage = ""
+        }
+        if (currentPage.isEmpty()) currentPageStartOffset = chunk.startOffset
+        currentPage = if (currentPage.isEmpty()) chunk.text else "$currentPage\n\n${chunk.text}"
+    }
+    if (currentPage.isNotEmpty()) pages += Fb2Page(currentPageStartOffset, currentPage)
+    return pages.ifEmpty { listOf(Fb2Page(0, content)) }
+}
+
+private fun averageFb2ParagraphLength(content: String): Float {
+    val paragraphCount = FB2_PARAGRAPH_SEPARATOR.findAll(content).count() + 1
+    return (content.length.toFloat() / paragraphCount).coerceAtLeast(1f)
 }

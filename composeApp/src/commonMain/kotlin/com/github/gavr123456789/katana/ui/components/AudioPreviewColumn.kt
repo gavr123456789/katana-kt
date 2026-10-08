@@ -58,10 +58,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import com.github.gavr123456789.katana.AudioPlayback
 import com.github.gavr123456789.katana.AudioTrackInfo
+import com.github.gavr123456789.katana.FileSystemProvider
+import com.github.gavr123456789.katana.data.MediaProgress
 import com.github.gavr123456789.katana.models.PreviewColumnKeyboardCommand
 import com.github.gavr123456789.katana.models.previewColumnKeyboardCommand
 import com.github.gavr123456789.katana.ui.UiDimensions
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -69,6 +72,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun AudioPreviewColumn(
     path: String,
+    fileSystemProvider: FileSystemProvider,
     fileName: String,
     isTargetSelected: Boolean,
     dimensions: UiDimensions,
@@ -88,8 +92,10 @@ fun AudioPreviewColumn(
     onDeleteRequest: () -> Unit,
     keyboardShortcutsEnabled: Boolean,
     initialPlaybackPositionMs: Long = 0L,
+    savedMediaProgress: Map<String, MediaProgress> = emptyMap(),
     onPlaybackPositionChanged: (Long) -> Unit = {},
-    onPlaybackPositionFinalized: (Long) -> Unit = onPlaybackPositionChanged
+    onPlaybackPositionFinalized: (Long) -> Unit = onPlaybackPositionChanged,
+    onMediaProgressChanged: (String, MediaProgress) -> Unit = { _, _ -> }
 ) {
     val playback = remember(path) { AudioPlayback() }
     val focusRequester = remember(path) { FocusRequester() }
@@ -100,15 +106,20 @@ fun AudioPreviewColumn(
     var isLoading by remember(path) { mutableStateOf(true) }
     var isPlaying by remember(path) { mutableStateOf(false) }
     var playbackError by remember(path) { mutableStateOf<String?>(null) }
+    var fileIdentity by remember(path) { mutableStateOf<String?>(null) }
     var lastPersistedPositionMs by remember(path) {
         mutableLongStateOf(initialPlaybackPositionMs.coerceAtLeast(0L))
     }
     val positionChangeCallback = rememberUpdatedState(onPlaybackPositionChanged)
     val positionFinalizedCallback = rememberUpdatedState(onPlaybackPositionFinalized)
+    val mediaProgressCallback = rememberUpdatedState(onMediaProgressChanged)
     val persistPosition: (Long) -> Unit = { position ->
         val safePosition = position.coerceAtLeast(0L)
         lastPersistedPositionMs = safePosition
         positionChangeCallback.value(safePosition)
+        fileIdentity?.let { identity ->
+            mediaProgressCallback.value(identity, MediaProgress(audioPositionMs = safePosition))
+        }
     }
 
     LaunchedEffect(path, shouldRequestKeyboardFocus) {
@@ -195,20 +206,22 @@ fun AudioPreviewColumn(
 
     LaunchedEffect(path, playback) {
         isLoading = true
+        val identityDeferred = async(Dispatchers.Default) {
+            runCatching { fileSystemProvider.contentIdentity(path) }.getOrNull()
+        }
         val loaded = withContext(Dispatchers.Default) { playback.load(path) }
+        val identity = identityDeferred.await()
+        fileIdentity = identity
         track = loaded
         isLoading = false
         playbackError = loaded.error
         if (loaded.error == null && loaded.durationMs > 0) {
-            val restoredPositionMs = initialPlaybackPositionMs.coerceIn(0L, loaded.durationMs)
+            val identityPosition = identity?.let { savedMediaProgress[it]?.audioPositionMs }
+            val restoredPositionMs = (identityPosition ?: initialPlaybackPositionMs).coerceIn(0L, loaded.durationMs)
             val resumePositionMs = if (restoredPositionMs >= loaded.durationMs) 0L else restoredPositionMs
             playback.seekTo(resumePositionMs)
             positionMs = resumePositionMs.toFloat()
-            if (resumePositionMs != initialPlaybackPositionMs.coerceAtLeast(0L)) {
-                persistPosition(resumePositionMs)
-            } else {
-                lastPersistedPositionMs = resumePositionMs
-            }
+            persistPosition(resumePositionMs)
             playbackError = withContext(Dispatchers.Default) { playback.play() }
             isPlaying = playbackError == null && playback.isPlaying()
         }

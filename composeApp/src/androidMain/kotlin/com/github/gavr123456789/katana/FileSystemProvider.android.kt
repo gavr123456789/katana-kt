@@ -6,6 +6,7 @@ import com.github.gavr123456789.katana.utils.getFileName
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.security.MessageDigest
 
 private data class AndroidFileSystemItem(
     override val name: String,
@@ -146,6 +147,25 @@ actual class FileSystemProvider {
             error("The selected file is outside app-accessible storage.")
         }
         return File(path).readBytes()
+    }
+
+    actual fun contentIdentity(path: String): String {
+        val input = when {
+            AndroidSafFiles.isSafPath(path) -> AndroidSafFiles.openInput(path)
+                ?: error("The selected file is unavailable.")
+            AndroidSafFiles.isPrivatePath(path) -> File(path).inputStream()
+            else -> error("The selected file is outside app-accessible storage.")
+        }
+        val digest = MessageDigest.getInstance("SHA-256")
+        input.buffered().use { stream ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = stream.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return contentIdentityFromDigest(digest.digest())
     }
 
     actual fun writeText(path: String, text: String): Boolean =

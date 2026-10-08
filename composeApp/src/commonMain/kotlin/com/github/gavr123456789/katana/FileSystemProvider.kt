@@ -13,6 +13,7 @@ expect class FileSystemProvider() {
     fun copyFile(sourcePath: String, targetPath: String): Boolean
     fun readText(path: String): String
     fun readBytes(path: String): ByteArray
+    fun contentIdentity(path: String): String
     fun writeText(path: String, text: String): Boolean
     fun ensureDirectoryExists(path: String): Boolean
     fun isDirectory(path: String): Boolean

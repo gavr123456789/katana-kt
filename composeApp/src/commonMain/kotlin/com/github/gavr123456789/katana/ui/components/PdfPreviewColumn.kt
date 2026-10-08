@@ -24,6 +24,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,20 +47,29 @@ import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import com.github.gavr123456789.katana.FileSystemProvider
+import com.github.gavr123456789.katana.contentIdentity
+import com.github.gavr123456789.katana.data.MediaProgress
 import com.github.gavr123456789.katana.models.PreviewColumnKeyboardCommand
 import com.github.gavr123456789.katana.models.previewColumnKeyboardCommand
 import com.github.gavr123456789.katana.ui.UiDimensions
 import io.github.yuroyami.kitepdf.PdfDocument
 import io.github.yuroyami.kitepdf.compose.KiteDocLayout
 import io.github.yuroyami.kitepdf.compose.KiteDocView
+import io.github.yuroyami.kitepdf.compose.KiteDocViewState
 import io.github.yuroyami.kitepdf.compose.KiteRenderSpec
+import io.github.yuroyami.kitepdf.compose.KiteScrollPosition
 import io.github.yuroyami.kitepdf.compose.KiteZoomSpec
-import io.github.yuroyami.kitepdf.compose.rememberKiteDocViewState
+import io.github.yuroyami.kitepdf.core.KiteLocation
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 
 private data class PdfPreviewLoadResult(
     val document: PdfDocument? = null,
+    val identity: String? = null,
+    val initialPageIndex: Int = 0,
+    val initialScrollOffsetPx: Int = 0,
     val error: String? = null
 )
 
@@ -80,11 +91,21 @@ fun PdfPreviewColumn(
     onDeleteRequest: () -> Unit,
     shouldRequestKeyboardFocus: Boolean,
     onKeyboardFocusRequestConsumed: () -> Unit,
-    keyboardShortcutsEnabled: Boolean
+    keyboardShortcutsEnabled: Boolean,
+    savedMediaProgress: Map<String, MediaProgress>,
+    onMediaProgressChanged: (String, MediaProgress) -> Unit
 ) {
     var loadedPdf by remember(path) { mutableStateOf<PdfPreviewLoadResult?>(null) }
     val focusRequester = remember(path) { FocusRequester() }
     val document = loadedPdf?.document
+    val progressCallback = rememberUpdatedState(onMediaProgressChanged)
+    val pdfViewState = remember(document, loadedPdf?.identity) {
+        document?.let {
+            val page = loadedPdf?.initialPageIndex?.coerceAtLeast(0) ?: 0
+            val offset = loadedPdf?.initialScrollOffsetPx?.coerceAtLeast(0) ?: 0
+            KiteDocViewState(it, KiteScrollPosition(KiteLocation(0, page), offset))
+        }
+    }
 
     LaunchedEffect(path, shouldRequestKeyboardFocus, loadedPdf) {
         if (shouldRequestKeyboardFocus && loadedPdf != null) {
@@ -97,11 +118,35 @@ fun PdfPreviewColumn(
         loadedPdf = null
         loadedPdf = withContext(Dispatchers.Default) {
             runCatching {
-                PdfPreviewLoadResult(document = PdfDocument.open(fileSystemProvider.readBytes(path)))
+                val bytes = fileSystemProvider.readBytes(path)
+                val identity = contentIdentity(bytes)
+                val progress = savedMediaProgress[identity]
+                PdfPreviewLoadResult(
+                    document = PdfDocument.open(bytes),
+                    identity = identity,
+                    initialPageIndex = progress?.pdfPageIndex ?: 0,
+                    initialScrollOffsetPx = progress?.pdfScrollOffsetPx ?: 0
+                )
             }.getOrElse { error ->
                 PdfPreviewLoadResult(error = error.message ?: "Could not open this PDF.")
             }
         }
+    }
+
+    LaunchedEffect(pdfViewState, loadedPdf?.identity) {
+        val state = pdfViewState ?: return@LaunchedEffect
+        val identity = loadedPdf?.identity ?: return@LaunchedEffect
+        snapshotFlow { state.currentScrollPosition }
+            .distinctUntilChanged()
+            .collect { position ->
+                progressCallback.value(
+                    identity,
+                    MediaProgress(
+                        pdfPageIndex = position.location.page,
+                        pdfScrollOffsetPx = position.offsetPx
+                    )
+                )
+            }
     }
 
     val onPreviewKeyEvent: (KeyEvent) -> Boolean = { event ->
@@ -204,7 +249,7 @@ fun PdfPreviewColumn(
                     loadedPdf?.document != null -> {
                         val document = loadedPdf!!.document!!
                         KiteDocView(
-                            state = rememberKiteDocViewState(document),
+                            state = pdfViewState!!,
                             modifier = Modifier
                                 .focusRequester(focusRequester)
                                 .fillMaxSize()
