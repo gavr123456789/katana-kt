@@ -18,6 +18,7 @@ import kotlin.random.Random
 
 actual class FileOperationService actual constructor(trashDirectory: String?) {
     actual val supportsArchiveExtraction: Boolean get() = false
+    actual val supportsArchiveCreation: Boolean get() = false
 
     private val fileManager = NSFileManager.defaultManager
     private val trashRoot = normalizeAbsolutePath(
@@ -289,6 +290,12 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
         operation = "EXTRACT",
         failed = sources.size.coerceAtLeast(1),
         failures = listOf(FileOperationFailure(message = "ZIP extraction is not supported on iOS"))
+    )
+
+    actual fun createArchive(sources: List<String>, destinationDirectory: String): FileOperationResult = FileOperationResult(
+        operation = "ARCHIVE",
+        failed = 1,
+        failures = listOf(FileOperationFailure(message = "ZIP creation is not supported on iOS"))
     )
 
     actual fun rename(targets: Map<String, String>): FileOperationResult {

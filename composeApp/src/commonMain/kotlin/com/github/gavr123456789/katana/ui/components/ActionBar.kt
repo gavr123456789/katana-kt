@@ -23,6 +23,8 @@ fun ActionBar(
     onRename: () -> Unit,
     onMove: () -> Unit,
     onDelete: () -> Unit,
+    showArchive: Boolean,
+    onArchive: () -> Unit,
     showExtract: Boolean,
     onExtract: () -> Unit,
     canToggleFavorites: Boolean,
@@ -81,6 +83,10 @@ fun ActionBar(
                 VerticalDivider(modifier = Modifier.height(20.dp))
                 ActionBarButton(Icons.Filled.DriveFileMove, "Move", onMove)
                 VerticalDivider(modifier = Modifier.height(20.dp))
+                if (showArchive) {
+                    ActionBarButton(Icons.Filled.Archive, "Archive files", onArchive)
+                    VerticalDivider(modifier = Modifier.height(20.dp))
+                }
                 if (showExtract) {
                     ActionBarButton(Icons.Filled.Unarchive, "Extract ZIP", onExtract)
                     VerticalDivider(modifier = Modifier.height(20.dp))

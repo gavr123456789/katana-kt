@@ -12,11 +12,15 @@ import java.util.UUID
 import java.io.BufferedInputStream
 import java.io.IOException
 import java.io.OutputStream
+import java.nio.file.Files
 import java.util.zip.ZipInputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import android.util.Base64
 
 actual class FileOperationService actual constructor(trashDirectory: String?) {
     actual val supportsArchiveExtraction: Boolean get() = true
+    actual val supportsArchiveCreation: Boolean get() = true
 
     private val fileSystem = FileSystemProvider()
     private val trashRoot = File(trashDirectory ?: AndroidSafFiles.appFilesDirectory() + "/.katana/trash")
@@ -189,6 +193,119 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
             failures = failures,
             affectedDirectories = affectedDirectories
         )
+    }
+
+    actual fun createArchive(sources: List<String>, destinationDirectory: String): FileOperationResult {
+        val destination = normalize(destinationDirectory)
+        val archiveSources = topLevelFilePaths(sources).map(::normalize)
+        if (archiveSources.isEmpty()) return archiveFailure("No files were selected")
+        if (!isAllowed(destination) || !isDirectory(destination)) {
+            return archiveFailure("Destination directory is not accessible: $destination")
+        }
+
+        archiveSources.forEach { source ->
+            if (!isAllowed(source) || !exists(source)) {
+                return archiveFailure("Path does not exist or is not accessible: $source", source)
+            }
+            if (isDirectory(source) && isSameOrDescendantPath(destination, source)) {
+                return archiveFailure("Destination is inside a selected folder", source)
+            }
+        }
+
+        val initialName = archiveFileName(archiveSources)
+        val archiveName = if (exists(joinPath(destination, initialName))) {
+            nextAvailableCopyName(initialName) { exists(joinPath(destination, it)) }
+        } else {
+            initialName
+        }
+        val archivePath = joinPath(destination, archiveName)
+        var temporaryFile: File? = null
+        var createdSafArchive = false
+
+        return try {
+            if (isSafPath(destination)) {
+                val archiveUri = AndroidSafFiles.createDocument(destination, archiveName, "application/zip")
+                    ?: throw IOException("Could not create archive file")
+                createdSafArchive = true
+                val output = AndroidSafFiles.openOutput(archiveUri)
+                    ?: throw IOException("Could not write archive file")
+                ZipOutputStream(output).use { writeArchive(archiveSources, it) }
+            } else {
+                val temp = File(destination, ".katana-archive-${UUID.randomUUID()}.tmp")
+                temporaryFile = temp
+                ZipOutputStream(FileOutputStream(temp)).use { writeArchive(archiveSources, it) }
+                Files.move(temp.toPath(), File(archivePath).toPath())
+                temporaryFile = null
+            }
+            FileOperationResult(
+                operation = "ARCHIVE",
+                successful = archiveSources.size,
+                affectedDirectories = setOf(destination)
+            )
+        } catch (exception: Exception) {
+            temporaryFile?.delete()
+            if (createdSafArchive) AndroidSafFiles.deleteDocument(archivePath)
+            archiveFailure(
+                "Could not create archive: ${exception.message ?: exception::class.simpleName}",
+                archiveSources.firstOrNull()
+            )
+        }
+    }
+
+    private fun archiveFileName(sources: List<String>): String {
+        if (sources.size != 1) return "Archive.zip"
+        val name = fileName(sources.single())
+        val extensionStart = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
+        return "${name.substring(0, extensionStart)}.zip"
+    }
+
+    private fun archiveFailure(message: String, source: String? = null) = FileOperationResult(
+        operation = "ARCHIVE",
+        failed = 1,
+        failures = listOf(FileOperationFailure(source, message))
+    )
+
+    private fun writeArchive(sources: List<String>, zip: ZipOutputStream) {
+        val usedRootNames = mutableSetOf<String>()
+        sources.forEach { source ->
+            val originalName = fileName(source).replace('\\', '_').ifBlank { "Archive" }
+            val rootName = if (originalName in usedRootNames) {
+                nextAvailableCopyName(originalName) { it in usedRootNames }
+            } else {
+                originalName
+            }
+            usedRootNames += rootName
+            addArchivePath(source, rootName, zip)
+        }
+    }
+
+    private fun addArchivePath(path: String, entryName: String, zip: ZipOutputStream) {
+        if (!isAllowed(path) || !exists(path)) throw IOException("Selected item is not accessible: $path")
+        if (!isSafPath(path) && Files.isSymbolicLink(File(path).toPath())) {
+            throw IOException("Symbolic links cannot be archived: $path")
+        }
+        if (isDirectory(path)) {
+            zip.putNextEntry(ZipEntry("$entryName/"))
+            zip.closeEntry()
+            val children = if (isSafPath(path)) {
+                AndroidSafFiles.listChildren(path).map { AndroidSafFiles.childPath(path, it.name) }
+            } else {
+                File(path).listFiles()?.map(File::getAbsolutePath)
+                    ?: throw IOException("Could not read folder: $path")
+            }
+            children.forEach { child ->
+                val childName = fileName(child).replace('\\', '_')
+                addArchivePath(child, "$entryName/$childName", zip)
+            }
+        } else {
+            if (!isSafPath(path) && !File(path).isFile) {
+                throw IOException("Only regular files and folders can be archived: $path")
+            }
+            val input = if (isSafPath(path)) AndroidSafFiles.openInput(path) else FileInputStream(File(path))
+            zip.putNextEntry(ZipEntry(entryName))
+            (input ?: throw IOException("Could not read file: $path")).use { it.copyTo(zip) }
+            zip.closeEntry()
+        }
     }
 
     private fun extractZipArchive(source: String, parent: String) {

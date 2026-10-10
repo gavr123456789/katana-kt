@@ -1128,6 +1128,23 @@ fun ColumnFinder(
         }
     }
 
+    val archiveSelectedFiles: () -> Unit = {
+        val sources = topLevelFilePaths(selectedFiles.toList())
+        if (sources.isNotEmpty()) {
+            coroutineScope.launch {
+                val result = withContext(Dispatchers.Default) {
+                    fileOperationService.createArchive(sources, activePath)
+                }
+                reportOperationResult(result)
+                if (result.successful > 0) syncStateAfterChange(result)
+                selectedFiles = emptySet()
+                selectionAnchor = null
+                isActionBarVisible = false
+                selectedTargetColumnIdentity = null
+            }
+        }
+    }
+
     val handleFileShortcut: (FileKeyboardCommand) -> Unit = { command ->
         when (command) {
             FileKeyboardCommand.COPY, FileKeyboardCommand.CUT -> {
@@ -1257,6 +1274,8 @@ fun ColumnFinder(
                 onRename = requestRenameSelected,
                 onMove = { startTransfer(FileOperation.MOVE) },
                 onDelete = requestDeleteSelected,
+                showArchive = fileOperationService.supportsArchiveCreation && selectedFiles.isNotEmpty(),
+                onArchive = archiveSelectedFiles,
                 showExtract = fileOperationService.supportsArchiveExtraction &&
                     extractableSelectedArchives.isNotEmpty(),
                 onExtract = extractSelectedArchives,

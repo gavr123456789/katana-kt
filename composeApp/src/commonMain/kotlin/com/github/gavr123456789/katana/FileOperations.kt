@@ -129,6 +129,7 @@ fun topLevelFilePaths(paths: List<String>): List<String> {
 
 expect class FileOperationService(trashDirectory: String? = null) {
     val supportsArchiveExtraction: Boolean
+    val supportsArchiveCreation: Boolean
 
     fun plan(
         operation: FileOperation,
@@ -160,4 +161,5 @@ expect class FileOperationService(trashDirectory: String? = null) {
     fun listTrash(): TrashListing
 
     fun extractArchives(sources: List<String>): FileOperationResult
+    fun createArchive(sources: List<String>, destinationDirectory: String): FileOperationResult
 }

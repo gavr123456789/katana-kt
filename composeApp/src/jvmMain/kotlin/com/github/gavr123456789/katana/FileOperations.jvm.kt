@@ -14,10 +14,13 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.time.Instant
 import java.util.UUID
 import java.util.zip.ZipFile
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import java.nio.file.StandardOpenOption
 
 actual class FileOperationService actual constructor(trashDirectory: String?) {
     actual val supportsArchiveExtraction: Boolean get() = true
+    actual val supportsArchiveCreation: Boolean get() = true
 
     private val trashRoot: Path = normalize(
         trashDirectory ?: Paths.get(System.getProperty("user.home"), ".katana", "trash").toString()
@@ -256,6 +259,139 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
             failures = failures,
             affectedDirectories = affectedDirectories
         )
+    }
+
+    actual fun createArchive(sources: List<String>, destinationDirectory: String): FileOperationResult {
+        val destination = normalize(destinationDirectory)
+        val archiveSources = topLevelPaths(sources)
+        if (archiveSources.isEmpty()) {
+            return FileOperationResult(
+                operation = "ARCHIVE",
+                failed = 1,
+                failures = listOf(FileOperationFailure(message = "No files were selected"))
+            )
+        }
+        if (!Files.isDirectory(destination)) {
+            return FileOperationResult(
+                operation = "ARCHIVE",
+                failed = 1,
+                failures = listOf(FileOperationFailure(message = "Destination directory does not exist: $destination"))
+            )
+        }
+
+        for (source in archiveSources) {
+            if (!exists(source)) {
+                return FileOperationResult(
+                    operation = "ARCHIVE",
+                    failed = 1,
+                    failures = listOf(FileOperationFailure(source.toString(), "Path does not exist: $source"))
+                )
+            }
+            if (Files.isDirectory(source, LinkOption.NOFOLLOW_LINKS) && destination.startsWith(source)) {
+                return FileOperationResult(
+                    operation = "ARCHIVE",
+                    failed = 1,
+                    failures = listOf(FileOperationFailure(source.toString(), "Destination is inside a selected folder"))
+                )
+            }
+        }
+
+        val initialName = archiveFileName(archiveSources)
+        val archiveName = if (Files.exists(destination.resolve(initialName))) {
+            nextAvailableCopyName(initialName) { Files.exists(destination.resolve(it)) }
+        } else {
+            initialName
+        }
+        val archivePath = destination.resolve(archiveName)
+        val temporaryPath = try {
+            Files.createTempFile(destination, ".katana-archive-", ".tmp")
+        } catch (exception: Exception) {
+            return FileOperationResult(
+                operation = "ARCHIVE",
+                failed = 1,
+                failures = listOf(FileOperationFailure(message = "Could not create archive: ${exception.message ?: exception::class.simpleName}"))
+            )
+        }
+
+        return try {
+            ZipOutputStream(Files.newOutputStream(temporaryPath)).use { zip ->
+                val usedRootNames = mutableSetOf<String>()
+                archiveSources.forEach { source ->
+                    val originalName = safeArchiveName(source.fileName?.toString() ?: "Archive")
+                    val rootName = if (originalName in usedRootNames) {
+                        nextAvailableCopyName(originalName) { it in usedRootNames }
+                    } else {
+                        originalName
+                    }
+                    usedRootNames += rootName
+                    addArchivePath(source, rootName, zip)
+                }
+            }
+            Files.move(temporaryPath, archivePath)
+            FileOperationResult(
+                operation = "ARCHIVE",
+                successful = archiveSources.size,
+                affectedDirectories = setOf(destination.toString())
+            )
+        } catch (exception: Exception) {
+            runCatching { Files.deleteIfExists(temporaryPath) }
+            FileOperationResult(
+                operation = "ARCHIVE",
+                failed = 1,
+                failures = listOf(
+                    FileOperationFailure(
+                        message = "Could not create archive: ${exception.message ?: exception::class.simpleName}"
+                    )
+                )
+            )
+        }
+    }
+
+    private fun archiveFileName(sources: List<Path>): String {
+        if (sources.size != 1) return "Archive.zip"
+        val name = sources.single().fileName?.toString() ?: "Archive"
+        val extensionStart = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
+        return "${name.substring(0, extensionStart)}.zip"
+    }
+
+    private fun safeArchiveName(name: String): String = name.replace('\\', '_').ifBlank { "Archive" }
+
+    private fun addArchivePath(source: Path, entryName: String, zip: ZipOutputStream) {
+        if (Files.isSymbolicLink(source)) throw IOException("Symbolic links cannot be archived: $source")
+        if (!Files.isDirectory(source, LinkOption.NOFOLLOW_LINKS)) {
+            if (!Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)) {
+                throw IOException("Only regular files and folders can be archived: $source")
+            }
+            zip.putNextEntry(ZipEntry(entryName))
+            Files.newInputStream(source).use { it.copyTo(zip) }
+            zip.closeEntry()
+            return
+        }
+
+        zip.putNextEntry(ZipEntry("$entryName/"))
+        zip.closeEntry()
+        Files.walkFileTree(source, object : SimpleFileVisitor<Path>() {
+            override fun preVisitDirectory(directory: Path, attributes: BasicFileAttributes): FileVisitResult {
+                if (directory != source) {
+                    val relativePath = source.relativize(directory).joinToString("/") { it.toString().replace('\\', '_') }
+                    zip.putNextEntry(ZipEntry("$entryName/$relativePath/"))
+                    zip.closeEntry()
+                }
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun visitFile(file: Path, attributes: BasicFileAttributes): FileVisitResult {
+                if (Files.isSymbolicLink(file)) throw IOException("Symbolic links cannot be archived: $file")
+                if (!attributes.isRegularFile) {
+                    throw IOException("Only regular files and folders can be archived: $file")
+                }
+                val relativePath = source.relativize(file).joinToString("/") { it.toString().replace('\\', '_') }
+                zip.putNextEntry(ZipEntry("$entryName/$relativePath"))
+                Files.newInputStream(file).use { it.copyTo(zip) }
+                zip.closeEntry()
+                return FileVisitResult.CONTINUE
+            }
+        })
     }
 
     actual fun rename(targets: Map<String, String>): FileOperationResult {
