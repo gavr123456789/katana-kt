@@ -7,6 +7,7 @@ enum class FileCategory {
     TEXT,
     IMAGE,
     AUDIO,
+    VIDEO,
     PDF
 }
 
@@ -43,12 +44,13 @@ object FileTypeRegistry {
     private val imagePreviewExtensions = setOf(
         "png", "jpg", "jpeg", "gif", "webp", "bmp", "tiff", "svg"
     )
-    private val audioPreviewExtensions = setOf("mp3", "wav", "ogg")
+    private val audioPreviewExtensions = setOf("mp3", "wav", "ogg", "flac", "m4a", "aac", "opus")
     private val documentExtensions = setOf("txt", "md", "markdown", "doc", "docx", "odt", "rtf", "fb2")
 
     private val imageIconExtensions = imagePreviewExtensions
-    private val audioIconExtensions = audioPreviewExtensions + setOf("flac", "m4a", "aac")
-    private val videoExtensions = setOf("mp4", "avi", "mkv", "mov", "wmv", "flv", "webm")
+    private val audioIconExtensions = audioPreviewExtensions
+    private val videoPreviewExtensions = setOf("mp4", "avi", "mkv", "mov", "wmv", "flv", "webm")
+    private val videoExtensions = videoPreviewExtensions
     private val pdfExtensions = setOf("pdf")
     private val textIconExtensions = setOf("txt", "md", "markdown", "log")
     private val spreadsheetExtensions = setOf("xls", "xlsx", "csv")
@@ -102,6 +104,7 @@ object FileTypeRegistry {
         return when {
             normalized in imagePreviewExtensions -> FileCategory.IMAGE
             normalized in audioPreviewExtensions -> FileCategory.AUDIO
+            normalized in videoPreviewExtensions -> FileCategory.VIDEO
             normalized in textExtensions -> FileCategory.TEXT
             normalized in pdfExtensions -> FileCategory.PDF
             normalized in documentExtensions -> FileCategory.DOCUMENT
@@ -170,7 +173,7 @@ object FileTypeRegistry {
     fun isMarkdown(path: String): Boolean = extension(path) in MARKDOWN_EXTENSIONS
 
     private val PREVIEWABLE_CATEGORIES =
-        setOf(FileCategory.IMAGE, FileCategory.AUDIO, FileCategory.TEXT, FileCategory.PDF)
-    private val MEDIA_CATEGORIES = setOf(FileCategory.IMAGE, FileCategory.AUDIO)
+        setOf(FileCategory.IMAGE, FileCategory.AUDIO, FileCategory.VIDEO, FileCategory.TEXT, FileCategory.PDF)
+    private val MEDIA_CATEGORIES = setOf(FileCategory.IMAGE, FileCategory.AUDIO, FileCategory.VIDEO)
     private val MARKDOWN_EXTENSIONS = setOf("md", "markdown")
 }

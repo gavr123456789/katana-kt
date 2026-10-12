@@ -14,6 +14,7 @@ fun columnStableKey(column: ColumnType): String = when (column) {
     is ColumnType.Directory -> "dir_${column.data.path}"
     is ColumnType.ImagePreview -> "img_${column.path}"
     is ColumnType.AudioPreview -> "audio_${column.path}"
+    is ColumnType.VideoPreview -> "video_${column.path}"
     is ColumnType.TextEditor -> "txt_${column.path}"
     is ColumnType.PdfPreview -> "pdf_${column.path}"
     is ColumnType.Terminal -> "term_${column.path}"

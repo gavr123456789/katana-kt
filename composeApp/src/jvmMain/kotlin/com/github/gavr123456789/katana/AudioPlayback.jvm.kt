@@ -29,9 +29,15 @@ actual class AudioPlayback {
         return try {
             AudioSystem.getAudioInputStream(file).use { stream ->
                 val frameRate = stream.format.frameRate
-                val frameLength = stream.frameLength
-                if (frameRate <= 0 || frameLength <= 0) {
-                    return AudioTrackInfo(error = "The WAV file does not include a usable duration.")
+                if (frameRate <= 0) {
+                    return AudioTrackInfo(error = "The audio file does not include a usable duration.")
+                }
+                var frameLength: Long = stream.frameLength
+                if (frameLength <= 0) {
+                    frameLength = AudioSystem.getAudioFileFormat(file).frameLength.toLong()
+                }
+                if (frameLength <= 0) {
+                    return AudioTrackInfo(error = "The audio file does not include a usable duration.")
                 }
                 val frameSize = stream.format.frameSize
                 if (frameSize > 0 && frameLength > MAX_CLIP_BYTES / frameSize) {

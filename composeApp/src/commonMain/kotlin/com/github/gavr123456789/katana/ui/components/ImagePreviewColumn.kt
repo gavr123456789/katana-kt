@@ -10,6 +10,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.CloseFullscreen
+import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -251,6 +253,18 @@ fun ImagePreviewColumn(
                             )
                         }
                     }
+                    WithTooltip(if (isExpanded) "Collapse preview" else "Expand preview") {
+                        IconButton(
+                            onClick = onExpandClick,
+                            modifier = Modifier.size(dimensions.headerButtonSize)
+                        ) {
+                            Icon(
+                                imageVector = if (isExpanded) Icons.Filled.CloseFullscreen else Icons.Filled.OpenInFull,
+                                contentDescription = if (isExpanded) "Collapse preview" else "Expand preview",
+                                modifier = Modifier.size(dimensions.headerIconSize)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -258,8 +272,7 @@ fun ImagePreviewColumn(
 
             // Image Tool Bar
             ImageToolBar(
-                visible = isToolBarVisible,
-                onExpandClick = onExpandClick
+                visible = isToolBarVisible
             )
 
             // Expanded images keep their aspect ratio and scroll vertically when taller than the viewport.

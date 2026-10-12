@@ -10,6 +10,7 @@ import com.github.gavr123456789.katana.models.SortOrder
 import com.github.gavr123456789.katana.models.SortType
 import com.github.gavr123456789.katana.utils.getParentPath
 import com.github.gavr123456789.katana.utils.isAudioFile
+import com.github.gavr123456789.katana.utils.isVideoFile
 import com.github.gavr123456789.katana.utils.isImageFile
 import com.github.gavr123456789.katana.utils.isPdfFile
 import com.github.gavr123456789.katana.utils.isTextFile
@@ -90,6 +91,7 @@ fun rebuildAffectedNavigationTrees(
                         }
                         isImageFile(selectedItem) -> ColumnType.ImagePreview(selectedItem.path, selectedItem.name)
                         isAudioFile(selectedItem) -> ColumnType.AudioPreview(selectedItem.path, selectedItem.name)
+                        isVideoFile(selectedItem) -> ColumnType.VideoPreview(selectedItem.path, selectedItem.name)
                         isPdfFile(selectedItem) -> ColumnType.PdfPreview(selectedItem.path, selectedItem.name)
                         isTextFile(selectedItem) -> ColumnType.TextEditor(selectedItem.path, selectedItem.name)
                         else -> null

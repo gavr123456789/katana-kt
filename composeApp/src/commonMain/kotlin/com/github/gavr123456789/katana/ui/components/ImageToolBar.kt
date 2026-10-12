@@ -20,8 +20,7 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 fun ImageToolBar(
-    visible: Boolean,
-    onExpandClick: () -> Unit
+    visible: Boolean
 ) {
     // Animate height
     val targetHeight = if (visible) 88.dp else 0.dp
@@ -37,7 +36,7 @@ fun ImageToolBar(
             .clip(RectangleShape),
         contentAlignment = Alignment.Center
     ) {
-        val buttonCount = 5
+        val buttonCount = 4
         val dividerCount = buttonCount - 1
         val horizontalPadding = 16.dp
         val dividerWidth = 1.dp
@@ -101,15 +100,6 @@ fun ImageToolBar(
                         buttonSize = buttonSize
                     )
 
-                    // Divider
-                    VerticalDivider(modifier = Modifier.fillMaxHeight())
-
-                    // Expand/Collapse button
-                    ImageToolButton(
-                        icon = Icons.Filled.OpenInFull,
-                        onClick = onExpandClick,
-                        buttonSize = buttonSize
-                    )
                 }
             }
         }

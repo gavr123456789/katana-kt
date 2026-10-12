@@ -44,7 +44,7 @@ class AudioPlaybackJvmTest {
 
             val malformed = Files.writeString(directory.resolve("broken.wav"), "not a wave file")
             val invalid = AudioPlayback().load(malformed.toString())
-            assertTrue(assertNotNull(invalid.error).contains("Cannot read"))
+            assertTrue(assertNotNull(invalid.error).contains("Cannot decode"))
         }
     }
 

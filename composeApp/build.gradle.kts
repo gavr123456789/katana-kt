@@ -67,7 +67,16 @@ kotlin {
         iosTarget.binaries.framework {
             baseName = "ComposeApp"
             isStatic = true
-            linkerOpts("-L${archiveDirectory.get().asFile.absolutePath}", "-lkatana_ogg_decoder")
+            linkerOpts(
+                "-L${archiveDirectory.get().asFile.absolutePath}",
+                "-lkatana_ogg_decoder",
+                "-ObjC", "-lz",
+                "-framework", "CoreFoundation",
+                "-framework", "CoreMedia",
+                "-framework", "CoreVideo",
+                "-framework", "VideoToolbox",
+                "-framework", "AudioToolbox"
+            )
         }
 
         tasks.configureEach {
@@ -100,6 +109,9 @@ kotlin {
 
             implementation(libs.material.icons.extended)
 
+            // audio and video previews
+            implementation(libs.kiteplayer.compose)
+
             // images preview
             implementation(libs.coil.compose)
             implementation(libs.coil.svg)
@@ -116,8 +128,6 @@ kotlin {
             implementation(compose.desktop.currentOs)
             implementation(libs.kotlinx.coroutinesSwing)
             implementation(libs.directory.watcher)
-            implementation("com.googlecode.soundlibs:mp3spi:1.9.5.4")
-            implementation("com.googlecode.soundlibs:vorbisspi:1.0.3.3")
         }
     }
 }

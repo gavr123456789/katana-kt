@@ -28,6 +28,7 @@ sealed class ColumnType {
     }
     data class ImagePreview(override val path: String, val fileName: String, override val isPinned: Boolean = false) : ColumnType()
     data class AudioPreview(override val path: String, val fileName: String, override val isPinned: Boolean = false) : ColumnType()
+    data class VideoPreview(override val path: String, val fileName: String, override val isPinned: Boolean = false) : ColumnType()
     data class TextEditor(override val path: String, val fileName: String, override val isPinned: Boolean = false) : ColumnType()
     data class PdfPreview(override val path: String, val fileName: String, override val isPinned: Boolean = false) : ColumnType()
     data class Terminal(
@@ -257,6 +258,7 @@ private fun treeColumnIdentity(column: ColumnType): String = when (column) {
     is ColumnType.Directory -> "directory:${column.path}"
     is ColumnType.ImagePreview -> "image:${column.path}"
     is ColumnType.AudioPreview -> "audio:${column.path}"
+    is ColumnType.VideoPreview -> "video:${column.path}"
     is ColumnType.TextEditor -> "text:${column.path}"
     is ColumnType.PdfPreview -> "pdf:${column.path}"
     is ColumnType.Terminal -> "terminal:${column.path}"
@@ -343,6 +345,7 @@ private fun copyColumnPinned(column: ColumnType, isPinned: Boolean): ColumnType 
     is ColumnType.Directory -> column.copy(isPinned = isPinned)
     is ColumnType.ImagePreview -> column.copy(isPinned = isPinned)
     is ColumnType.AudioPreview -> column.copy(isPinned = isPinned)
+    is ColumnType.VideoPreview -> column.copy(isPinned = isPinned)
     is ColumnType.TextEditor -> column.copy(isPinned = isPinned)
     is ColumnType.PdfPreview -> column.copy(isPinned = isPinned)
     is ColumnType.Terminal -> column.copy(isPinned = isPinned)

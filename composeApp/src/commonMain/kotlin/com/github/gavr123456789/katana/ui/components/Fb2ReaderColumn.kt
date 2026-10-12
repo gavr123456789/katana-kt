@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -116,6 +117,7 @@ fun Fb2ReaderColumn(
     onTreeDragChanged: (Int, Float, Boolean) -> Unit,
     onHeaderRightClick: () -> Unit,
     onExpandClick: () -> Unit,
+    isExpanded: Boolean = false,
     onCloseRequest: (() -> Unit)?,
     onDuplicateRequest: (() -> Unit)?,
     canClose: Boolean,
@@ -266,8 +268,14 @@ fun Fb2ReaderColumn(
                         maxLines = 1
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onExpandClick, modifier = Modifier.size(dimensions.headerButtonSize)) {
-                            Icon(Icons.Filled.OpenInFull, contentDescription = "Expand")
+                        IconButton(
+                            onClick = onExpandClick,
+                            modifier = Modifier.size(dimensions.headerButtonSize)
+                        ) {
+                            Icon(
+                                imageVector = if (isExpanded) Icons.Filled.CloseFullscreen else Icons.Filled.OpenInFull,
+                                contentDescription = if (isExpanded) "Collapse preview" else "Expand preview"
+                            )
                         }
                         IconButton(
                             onClick = { onDuplicateRequest?.invoke() },

@@ -13,6 +13,7 @@ fun activeDirectoryPath(columns: List<ColumnType>, focusedDirectoryPath: String?
         is ColumnType.Directory -> lastColumn.data.path
         is ColumnType.ImagePreview -> getParentPath(lastColumn.path)
         is ColumnType.AudioPreview -> getParentPath(lastColumn.path)
+        is ColumnType.VideoPreview -> getParentPath(lastColumn.path)
         is ColumnType.TextEditor -> getParentPath(lastColumn.path)
         is ColumnType.PdfPreview -> getParentPath(lastColumn.path)
         is ColumnType.Terminal -> lastColumn.path

@@ -7,7 +7,7 @@ data class PreviewFavoritesCollapseState(
 )
 
 private fun ColumnType.isExpandablePreview(): Boolean =
-    this is ColumnType.ImagePreview || this is ColumnType.AudioPreview ||
+    this is ColumnType.ImagePreview || this is ColumnType.AudioPreview || this is ColumnType.VideoPreview ||
         this is ColumnType.TextEditor || this is ColumnType.PdfPreview
 
 fun expandedPreviewIdentityForColumn(state: FinderState, columnIndex: Int): NavigationColumnIdentity? {
@@ -60,6 +60,7 @@ fun expandedPreviewColumnIndex(columns: List<ColumnType>, path: String?): Int? {
         column.path == path && (
             column is ColumnType.ImagePreview ||
                 column is ColumnType.AudioPreview ||
+                column is ColumnType.VideoPreview ||
                 column is ColumnType.TextEditor ||
                 column is ColumnType.PdfPreview
             )
@@ -78,6 +79,7 @@ fun expandedPreviewColumnIndex(state: FinderState, path: String?, treeId: Long?)
             column.path == path && (
                 column is ColumnType.ImagePreview ||
                     column is ColumnType.AudioPreview ||
+                column is ColumnType.VideoPreview ||
                     column is ColumnType.TextEditor ||
                     column is ColumnType.PdfPreview
                 )

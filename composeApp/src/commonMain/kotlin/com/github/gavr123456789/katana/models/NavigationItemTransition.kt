@@ -1,6 +1,7 @@
 package com.github.gavr123456789.katana.models
 
 import com.github.gavr123456789.katana.utils.isAudioFile
+import com.github.gavr123456789.katana.utils.isVideoFile
 import com.github.gavr123456789.katana.utils.isImageFile
 import com.github.gavr123456789.katana.utils.isPdfFile
 import com.github.gavr123456789.katana.utils.isTextFile
@@ -110,6 +111,10 @@ fun openNavigationItemTransition(
             replacementColumns += ColumnType.AudioPreview(item.path, item.name)
             replacementIndices += -1
         }
+        isVideoFile(item) -> {
+            replacementColumns += ColumnType.VideoPreview(item.path, item.name)
+            replacementIndices += -1
+        }
         isPdfFile(item) -> {
             replacementColumns += ColumnType.PdfPreview(item.path, item.name)
             replacementIndices += -1
@@ -138,7 +143,7 @@ fun openNavigationItemTransition(
         sourceDirectoryPath = currentColumn.data.path,
         shouldFocusOpenedDirectory = fromKeyboard && item.isDirectory,
         shouldFocusOpenedPreview = fromKeyboard &&
-            (isImageFile(item) || isAudioFile(item) || isPdfFile(item)),
+            (isImageFile(item) || isAudioFile(item) || isVideoFile(item) || isPdfFile(item)),
         openedColumnIdentity = openedColumnIdentity
     )
 }
@@ -188,6 +193,7 @@ fun sortDirectoryNavigationTransition(
                 item.isDirectory -> ColumnType.Directory(loadDirectory(item.path))
                 isImageFile(item) -> ColumnType.ImagePreview(item.path, item.name)
                 isAudioFile(item) -> ColumnType.AudioPreview(item.path, item.name)
+                isVideoFile(item) -> ColumnType.VideoPreview(item.path, item.name)
                 isPdfFile(item) -> ColumnType.PdfPreview(item.path, item.name)
                 isTextFile(item) -> ColumnType.TextEditor(item.path, item.name)
                 else -> null

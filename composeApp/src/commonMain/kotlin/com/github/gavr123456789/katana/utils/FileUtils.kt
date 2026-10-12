@@ -32,6 +32,11 @@ fun isAudioFile(path: String): Boolean = FileTypeRegistry.categoryForPath(path) 
 fun isAudioFile(item: FileSystemItem): Boolean =
     !item.isDirectory && FileTypeRegistry.categoryForFileName(item.name) == FileCategory.AUDIO
 
+fun isVideoFile(path: String): Boolean = FileTypeRegistry.categoryForPath(path) == FileCategory.VIDEO
+
+fun isVideoFile(item: FileSystemItem): Boolean =
+    !item.isDirectory && FileTypeRegistry.categoryForFileName(item.name) == FileCategory.VIDEO
+
 fun isPdfFile(path: String): Boolean = FileTypeRegistry.categoryForPath(path) == FileCategory.PDF
 
 fun isPdfFile(item: FileSystemItem): Boolean =
@@ -45,7 +50,7 @@ data class MediaPreviewNeighbors(
 /** Adjacent image/audio previews in the directory's current visible order. */
 fun mediaPreviewNeighbors(items: List<FileSystemItem>, currentPath: String): MediaPreviewNeighbors {
     val paths = items.asSequence()
-        .filter { !it.isDirectory && (isImageFile(it) || isAudioFile(it)) }
+        .filter { !it.isDirectory && (isImageFile(it) || isAudioFile(it) || isVideoFile(it)) }
         .map { it.path }
         .toList()
     val currentIndex = paths.indexOf(currentPath)
@@ -74,6 +79,7 @@ fun previewDirectoryColumnIdentity(
     val previewPath = when (preview) {
         is ColumnType.ImagePreview,
         is ColumnType.AudioPreview,
+        is ColumnType.VideoPreview,
         is ColumnType.TextEditor,
         is ColumnType.PdfPreview -> preview.path
         else -> return null
@@ -115,7 +121,7 @@ fun mediaPreviewNavigation(state: FinderState, previewIdentity: NavigationColumn
     val tree = state.navigationTrees[location.treeIndex]
     val preview = tree.columns.getOrNull(location.columnIndex) ?: return null
     val currentPath = when (preview) {
-        is ColumnType.ImagePreview, is ColumnType.AudioPreview -> preview.path
+        is ColumnType.ImagePreview, is ColumnType.AudioPreview, is ColumnType.VideoPreview -> preview.path
         else -> return null
     }
 
@@ -157,7 +163,7 @@ fun navigateMediaPreview(
     val directory = tree.columns.getOrNull(directoryLocation.columnIndex) as? ColumnType.Directory
         ?: return null
     val itemIndex = directory.data.items.indexOfFirst { item ->
-        item.path == targetPath && !item.isDirectory && (isImageFile(item) || isAudioFile(item))
+        item.path == targetPath && !item.isDirectory && (isImageFile(item) || isAudioFile(item) || isVideoFile(item))
     }
     if (itemIndex < 0) return null
     val item = directory.data.items[itemIndex]
@@ -165,6 +171,7 @@ fun navigateMediaPreview(
     val replacement = when {
         isImageFile(item) -> ColumnType.ImagePreview(item.path, item.name, isTreeRoot)
         isAudioFile(item) -> ColumnType.AudioPreview(item.path, item.name, isTreeRoot)
+        isVideoFile(item) -> ColumnType.VideoPreview(item.path, item.name, isTreeRoot)
         else -> return null
     }
 

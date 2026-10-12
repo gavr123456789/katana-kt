@@ -37,7 +37,7 @@ fun previewColumnKeyboardCommand(
         else -> 0
     }
     if (direction != 0) {
-        if (isAudioPreview && shiftPressed) {
+        if (isAudioPreview && !shiftPressed) {
             return if (direction < 0) {
                 PreviewColumnKeyboardCommand.SEEK_BACKWARD
             } else {

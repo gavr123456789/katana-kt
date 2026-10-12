@@ -15,7 +15,7 @@ class MediaPreviewShortcutsTest {
         )
         assertEquals(
             PreviewColumnKeyboardCommand.PREVIOUS,
-            previewColumnKeyboardCommand(Key.PageUp, isAudioPreview = true)
+            previewColumnKeyboardCommand(Key.PageUp, isAudioPreview = false)
         )
         assertEquals(
             PreviewColumnKeyboardCommand.NEXT,
@@ -23,19 +23,27 @@ class MediaPreviewShortcutsTest {
         )
         assertEquals(
             PreviewColumnKeyboardCommand.NEXT,
-            previewColumnKeyboardCommand(Key.PageDown, isAudioPreview = true)
+            previewColumnKeyboardCommand(Key.PageDown, isAudioPreview = false)
         )
     }
 
     @Test
-    fun shiftArrowsSeekAudioAndStillNavigateImages() {
+    fun plainArrowsSeekMediaAndShiftArrowsNavigate() {
         assertEquals(
             PreviewColumnKeyboardCommand.SEEK_BACKWARD,
-            previewColumnKeyboardCommand(Key.DirectionLeft, shiftPressed = true, isAudioPreview = true)
+            previewColumnKeyboardCommand(Key.DirectionLeft, isAudioPreview = true)
         )
         assertEquals(
             PreviewColumnKeyboardCommand.SEEK_FORWARD,
-            previewColumnKeyboardCommand(Key.PageDown, shiftPressed = true, isAudioPreview = true)
+            previewColumnKeyboardCommand(Key.PageDown, isAudioPreview = true)
+        )
+        assertEquals(
+            PreviewColumnKeyboardCommand.PREVIOUS,
+            previewColumnKeyboardCommand(Key.DirectionLeft, shiftPressed = true, isAudioPreview = true)
+        )
+        assertEquals(
+            PreviewColumnKeyboardCommand.NEXT,
+            previewColumnKeyboardCommand(Key.DirectionRight, shiftPressed = true, isAudioPreview = true)
         )
         assertEquals(
             PreviewColumnKeyboardCommand.PREVIOUS,

@@ -80,6 +80,7 @@ private fun savedColumnWidthKey(column: SavedColumn): String? {
         SavedColumnType.DIRECTORY -> "dir_${column.path}"
         SavedColumnType.IMAGE -> "img_${column.path}"
         SavedColumnType.AUDIO -> "audio_${column.path}"
+        SavedColumnType.VIDEO -> "video_${column.path}"
         SavedColumnType.TEXT -> "txt_${column.path}"
         SavedColumnType.PDF -> "pdf_${column.path}"
         SavedColumnType.TERMINAL -> "term_${column.path}"
@@ -160,6 +161,12 @@ fun ColumnFinder(
                             restoredSelectedPaths.add(null)
                             restoredTreeIds.add(savedCol.treeId)
                         }
+                        SavedColumnType.VIDEO -> {
+                            val name = getFileName(savedCol.path)
+                            restoredColumns.add(ColumnType.VideoPreview(savedCol.path, name, savedCol.isPinned))
+                            restoredSelectedPaths.add(null)
+                            restoredTreeIds.add(savedCol.treeId)
+                        }
                         SavedColumnType.TEXT -> {
                             val name = getFileName(savedCol.path)
                             restoredColumns.add(ColumnType.TextEditor(savedCol.path, name, savedCol.isPinned))
@@ -201,6 +208,10 @@ fun ColumnFinder(
                             restoredTreeIds.add(null)
                         } else if (isAudioFile(path)) {
                             restoredColumns.add(ColumnType.AudioPreview(path, name))
+                            restoredSelectedPaths.add(null)
+                            restoredTreeIds.add(null)
+                        } else if (isVideoFile(path)) {
+                            restoredColumns.add(ColumnType.VideoPreview(path, name))
                             restoredSelectedPaths.add(null)
                             restoredTreeIds.add(null)
                         } else if (isTextFile(path)) {
@@ -583,6 +594,13 @@ fun ColumnFinder(
                 playbackPositionMs = audioPlaybackPositions[col.path]?.coerceAtLeast(0L) ?: 0L,
                 treeId = treeId
             )
+            is ColumnType.VideoPreview -> SavedColumn(
+                SavedColumnType.VIDEO,
+                col.path,
+                isPinned = isPinnedTreeRoot,
+                playbackPositionMs = audioPlaybackPositions[col.path]?.coerceAtLeast(0L) ?: 0L,
+                treeId = treeId
+            )
             is ColumnType.TextEditor -> SavedColumn(
                 SavedColumnType.TEXT,
                 col.path,
@@ -751,6 +769,33 @@ fun ColumnFinder(
         }
     }
 
+    val updateMediaPlaybackPosition: (String, Long) -> Unit = { path, positionMs ->
+        val safePositionMs = positionMs.coerceAtLeast(0L)
+        if (audioPlaybackPositions[path] != safePositionMs) {
+            audioPlaybackPositions = audioPlaybackPositions + (path to safePositionMs)
+        }
+    }
+
+    val finalizeMediaPlaybackPosition: (String, Long, SavedColumnType) -> Unit = { path, positionMs, savedType ->
+        updateMediaPlaybackPosition(path, positionMs)
+        val currentSnapshot = latestSessionSnapshot.value
+        val nextColumns = currentSnapshot.columns.map { savedColumn ->
+            if (savedColumn.type == savedType && savedColumn.path == path) {
+                savedColumn.copy(playbackPositionMs = positionMs.coerceAtLeast(0L))
+            } else {
+                savedColumn
+            }
+        }
+        if (nextColumns != currentSnapshot.columns) {
+            val nextSnapshot = currentSnapshot.copy(
+                columns = nextColumns,
+                lastActive = getCurrentTimeMillis()
+            )
+            latestSessionSnapshot.value = nextSnapshot
+            database.updateSession(nextSnapshot)
+        }
+    }
+
     val syncStateAfterChange: (FileOperationResult?) -> Unit = { operationResult ->
         operationResult?.let { result ->
             directoryListingCache.invalidateMany(result.affectedDirectories)
@@ -797,6 +842,7 @@ fun ColumnFinder(
                     }
                     is ColumnType.ImagePreview,
                     is ColumnType.AudioPreview,
+                    is ColumnType.VideoPreview,
                     is ColumnType.TextEditor,
                     is ColumnType.PdfPreview -> {
                         val exists = directoryListingCache.listFiles(getParentPath(mappedPath))
@@ -805,6 +851,7 @@ fun ColumnFinder(
                             val previewColumn = when (oldColumn) {
                                 is ColumnType.ImagePreview -> oldColumn.copy(path = mappedPath, fileName = getFileName(mappedPath))
                                 is ColumnType.AudioPreview -> oldColumn.copy(path = mappedPath, fileName = getFileName(mappedPath))
+                                is ColumnType.VideoPreview -> oldColumn.copy(path = mappedPath, fileName = getFileName(mappedPath))
                                 is ColumnType.TextEditor -> oldColumn.copy(path = mappedPath, fileName = getFileName(mappedPath))
                                 is ColumnType.PdfPreview -> oldColumn.copy(path = mappedPath, fileName = getFileName(mappedPath))
                             }
@@ -951,6 +998,7 @@ fun ColumnFinder(
                 is ColumnType.Directory -> targetColumn.data.path
                 is ColumnType.ImagePreview -> getParentPath(targetColumn.path)
                 is ColumnType.AudioPreview -> getParentPath(targetColumn.path)
+                is ColumnType.VideoPreview -> getParentPath(targetColumn.path)
                 is ColumnType.TextEditor -> getParentPath(targetColumn.path)
                 is ColumnType.PdfPreview -> getParentPath(targetColumn.path)
                 is ColumnType.Terminal -> targetColumn.path
@@ -1213,58 +1261,6 @@ fun ColumnFinder(
 //                )
 //            }
 
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.surfaceVariant
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().height(48.dp).padding(start = 16.dp, end = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = displayedActivePath,
-                        modifier = Modifier.weight(1f).clickable(onClickLabel = "Copy path") {
-                            clipboardManager.setText(AnnotatedString(displayedActivePath))
-                            coroutineScope.launch {
-                                snackbarHostState.showSnackbar("Path copied to clipboard")
-                            }
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (onRequestDirectoryAccess != null) {
-                        IconButton(
-                            onClick = { onRequestDirectoryAccess(openDirectoryRoot) },
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            Icon(Icons.Filled.FolderOpen, contentDescription = "Choose folder from Files")
-                        }
-                    }
-                    IconButton(
-                        onClick = { createDialogFolder = false; createItemName = "" },
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.NoteAdd, contentDescription = "Create file")
-                    }
-                    IconButton(
-                        onClick = { createDialogFolder = true; createItemName = "" },
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(Icons.Filled.CreateNewFolder, contentDescription = "Create folder")
-                    }
-                    IconButton(
-                        onClick = {
-                            trashListing = fileOperationService.listTrash()
-                            showTrashDialog = true
-                        },
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(Icons.Filled.DeleteOutline, contentDescription = "Open trash")
-                    }
-                }
-            }
 
             // Action Bar
             ActionBar(
@@ -1370,6 +1366,7 @@ fun ColumnFinder(
                             is ColumnType.Directory -> target.data.path
                             is ColumnType.ImagePreview -> getParentPath(target.path)
                             is ColumnType.AudioPreview -> getParentPath(target.path)
+                            is ColumnType.VideoPreview -> getParentPath(target.path)
                             is ColumnType.TextEditor -> getParentPath(target.path)
                             is ColumnType.PdfPreview -> getParentPath(target.path)
                             is ColumnType.Terminal -> target.path
@@ -1605,17 +1602,36 @@ fun ColumnFinder(
                 fun columnScrollOffset(columnIndex: Int): Int =
                     columnStartOffset(columnIndex).coerceIn(0, scrollState.maxValue)
 
+                fun savedColumnWidth(columnIndex: Int): Dp {
+                    val identity = navigationColumnIdentityForColumn(state, columnIndex)
+                    val savedWidth = identity?.let { columnWidthOverrides[navigationColumnWidthKey(it)] }
+                    return normalizedColumnWidth(savedWidth)?.dp ?: normalColumnWidth
+                }
+
+                fun expandedColumnScrollOffset(columnIndex: Int): Int {
+                    val startPx = with(density) { columnStartOffset(columnIndex).toFloat() }
+                    val expandedPx = with(density) { expandedWidth.toPx() }
+                    val viewportPx = with(density) { maxWidth.toPx() }
+                    return (startPx + expandedPx - viewportPx).toInt().coerceIn(0, scrollState.maxValue)
+                }
+
+                val basePreviewWidth = if (expandedColumnIndex in columns.indices) {
+                    savedColumnWidth(expandedColumnIndex)
+                } else {
+                    normalColumnWidth
+                }
+                val expansionScrollAllowance =
+                    (expandedWidth - basePreviewWidth).coerceAtLeast(48.dp)
+
                 LaunchedEffect(columns.size, expandedColumnIndex, requestedPreviewCloseScrollIdentity) {
                     val focusColumn = requestedPreviewCloseScrollColumnIndex
-                    if (focusColumn in columns.indices) {
-                        scrollState.animateScrollTo(columnScrollOffset(focusColumn))
-                        requestedPreviewCloseScrollIdentity = null
-                    } else if (columns.size > 1 || expandedColumnIndex != -1) {
-                        scrollState.animateScrollTo(scrollState.maxValue)
-                        if (expandedColumnIndex != -1) {
-                            delay(250)
-                            scrollState.animateScrollTo(scrollState.maxValue)
+                    when {
+                        focusColumn in columns.indices -> {
+                            scrollState.animateScrollTo(columnScrollOffset(focusColumn))
+                            requestedPreviewCloseScrollIdentity = null
                         }
+                        expandedColumnIndex in columns.indices ->
+                            scrollState.animateScrollTo(expandedColumnScrollOffset(expandedColumnIndex))
                     }
                 }
 
@@ -1764,6 +1780,7 @@ fun ColumnFinder(
                         val isKeyboardPreview = isFolderPreview || isFilePreview
                         val isPreviewColumn = column is ColumnType.ImagePreview ||
                             column is ColumnType.AudioPreview ||
+                            column is ColumnType.VideoPreview ||
                             column is ColumnType.TextEditor ||
                             column is ColumnType.PdfPreview
                         val stableColumnIdentity = if (isKeyboardPreview) null
@@ -1846,7 +1863,7 @@ fun ColumnFinder(
                                     val nextTree = nextState.navigationTrees.firstOrNull { it.id == identity.treeId }
                                     val nextPreview = nextTree?.columns?.firstOrNull { column ->
                                         column.path == targetPath &&
-                                            (column is ColumnType.ImagePreview || column is ColumnType.AudioPreview)
+                                            (column is ColumnType.ImagePreview || column is ColumnType.AudioPreview || column is ColumnType.VideoPreview)
                                     }
                                     val nextPreviewIdentity = nextPreview?.let { column ->
                                         navigationColumnIdentityForKey(
@@ -2419,42 +2436,72 @@ fun ColumnFinder(
                                         )
                                     }
                                     is ColumnType.AudioPreview -> {
-                                        AudioPreviewColumn(
+                                        KiteMediaPreviewColumn(
                                             path = column.path,
-                                            fileSystemProvider = fileSystemProvider,
                                             fileName = column.fileName,
+                                            isVideo = false,
+                                            isExpanded = isExpandedColumn,
+                                            fileSystemProvider = fileSystemProvider,
                                             initialPlaybackPositionMs = audioPlaybackPositions[column.path] ?: 0L,
                                             savedMediaProgress = mediaProgress,
                                             onMediaProgressChanged = recordMediaProgress,
                                             onPlaybackPositionChanged = { positionMs ->
-                                                val safePositionMs = positionMs.coerceAtLeast(0L)
-                                                if (audioPlaybackPositions[column.path] != safePositionMs) {
-                                                    audioPlaybackPositions =
-                                                        audioPlaybackPositions + (column.path to safePositionMs)
-                                                }
+                                                updateMediaPlaybackPosition(column.path, positionMs)
                                             },
                                             onPlaybackPositionFinalized = { positionMs ->
-                                                val safePositionMs = positionMs.coerceAtLeast(0L)
-                                                if (audioPlaybackPositions[column.path] != safePositionMs) {
-                                                    audioPlaybackPositions =
-                                                        audioPlaybackPositions + (column.path to safePositionMs)
+                                                finalizeMediaPlaybackPosition(column.path, positionMs, SavedColumnType.AUDIO)
+                                            },
+                                            isTargetSelected = selectedTargetColumnIdentity == stableColumnIdentity,
+                                            dimensions = dimensions,
+                                            shape = columnShape,
+                                            treeIndex = treeIndex,
+                                            onTreeDragChanged = onTreeDragChanged,
+                                            canNavigatePrevious = mediaNavigation?.previousPath != null,
+                                            canNavigateNext = mediaNavigation?.nextPath != null,
+                                            onNavigatePrevious = { navigateMedia(mediaNavigation?.previousPath) },
+                                            onNavigateNext = { navigateMedia(mediaNavigation?.nextPath) },
+                                            shouldRequestKeyboardFocus = requestedKeyboardFocusPreviewIdentity ==
+                                                navigationColumnIdentityForColumn(state, columnIndex),
+                                            onKeyboardFocusRequestConsumed = {
+                                                if (requestedKeyboardFocusPreviewIdentity ==
+                                                    navigationColumnIdentityForColumn(state, columnIndex)
+                                                ) {
+                                                    requestedKeyboardFocusPreviewIdentity = null
                                                 }
-                                                val currentSnapshot = latestSessionSnapshot.value
-                                                val nextColumns = currentSnapshot.columns.map { savedColumn ->
-                                                    if (savedColumn.type == SavedColumnType.AUDIO && savedColumn.path == column.path) {
-                                                        savedColumn.copy(playbackPositionMs = safePositionMs)
-                                                    } else {
-                                                        savedColumn
-                                                    }
+                                            },
+                                            onHeaderClick = {
+                                                selectedTargetColumnIdentity = if (selectedTargetColumnIdentity == stableColumnIdentity) {
+                                                    null
+                                                } else {
+                                                    stableColumnIdentity
                                                 }
-                                                if (nextColumns != currentSnapshot.columns) {
-                                                    val nextSnapshot = currentSnapshot.copy(
-                                                        columns = nextColumns,
-                                                        lastActive = getCurrentTimeMillis()
-                                                    )
-                                                    latestSessionSnapshot.value = nextSnapshot
-                                                    database.updateSession(nextSnapshot)
+                                            },
+                                            onHeaderRightClick = {
+                                                stableColumnIdentity?.let { identity ->
+                                                    activateColumn(identity, getParentPath(column.path))
                                                 }
+                                            },
+                                            onExpandClick = togglePreviewExpansion,
+                                            onCloseRequest = closePreviewColumn,
+                                            onDeleteRequest = { requestDeletePaths(listOf(column.path)) },
+                                            keyboardShortcutsEnabled = fileShortcutsEnabled
+                                        )
+                                    }
+                                    is ColumnType.VideoPreview -> {
+                                        KiteMediaPreviewColumn(
+                                            path = column.path,
+                                            fileName = column.fileName,
+                                            isVideo = true,
+                                            isExpanded = isExpandedColumn,
+                                            fileSystemProvider = fileSystemProvider,
+                                            initialPlaybackPositionMs = audioPlaybackPositions[column.path] ?: 0L,
+                                            savedMediaProgress = mediaProgress,
+                                            onMediaProgressChanged = recordMediaProgress,
+                                            onPlaybackPositionChanged = { positionMs ->
+                                                updateMediaPlaybackPosition(column.path, positionMs)
+                                            },
+                                            onPlaybackPositionFinalized = { positionMs ->
+                                                finalizeMediaPlaybackPosition(column.path, positionMs, SavedColumnType.VIDEO)
                                             },
                                             isTargetSelected = selectedTargetColumnIdentity == stableColumnIdentity,
                                             dimensions = dimensions,
@@ -2498,6 +2545,7 @@ fun ColumnFinder(
                                             fileName = column.fileName,
                                             fileSystemProvider = fileSystemProvider,
                                             isToolBarVisible = textEditorToolBarVisibleColumnIdentity == stableColumnIdentity,
+                                            isExpanded = isExpandedColumn,
                                             dimensions = dimensions,
                                             shape = columnShape,
                                             draft = textEditorDrafts[column.path],
@@ -2641,11 +2689,20 @@ fun ColumnFinder(
                                         .coerceIn(MIN_COLUMN_WIDTH_DP, MAX_COLUMN_WIDTH_DP)
                                     if (nextWidth != currentWidth) {
                                         columnWidthOverrides = columnWidthOverrides + (key to nextWidth)
+                                        coroutineScope.launch {
+                                            withFrameNanos { }
+                                            scrollState.scrollTo(
+                                                scrollState.value +
+                                                    with(density) { (nextWidth - currentWidth).dp.toPx() }.toInt()
+                                            )
+                                        }
                                     }
                                 }
                             )
                         }
+
                     }
+                    Spacer(Modifier.width(expansionScrollAllowance))
                     }
                     activeTreeDrag?.let { (_, pointerX) ->
                         val dropIndicatorColor = MaterialTheme.colorScheme.primary
@@ -2662,6 +2719,77 @@ fun ColumnFinder(
                 }
             }
             }
+            }
+            Surface(
+                modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter),
+                color = MaterialTheme.colorScheme.surfaceVariant
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(dimensions.headerButtonSize + dimensions.rowVerticalPadding * 2)
+                        .padding(start = dimensions.rowHorizontalPadding, end = dimensions.rowHorizontalPadding / 2),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = displayedActivePath,
+                        modifier = Modifier.weight(1f).clickable(onClickLabel = "Copy path") {
+                            clipboardManager.setText(AnnotatedString(displayedActivePath))
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar("Path copied to clipboard")
+                            }
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = dimensions.headerTextSize),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (onRequestDirectoryAccess != null) {
+                        IconButton(
+                            onClick = { onRequestDirectoryAccess(openDirectoryRoot) },
+                            modifier = Modifier.size(dimensions.headerButtonSize)
+                        ) {
+                            Icon(
+                                Icons.Filled.FolderOpen,
+                                contentDescription = "Choose folder from Files",
+                                modifier = Modifier.size(dimensions.headerIconSize)
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = { createDialogFolder = false; createItemName = "" },
+                        modifier = Modifier.size(dimensions.headerButtonSize)
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.NoteAdd,
+                            contentDescription = "Create file",
+                            modifier = Modifier.size(dimensions.headerIconSize)
+                        )
+                    }
+                    IconButton(
+                        onClick = { createDialogFolder = true; createItemName = "" },
+                        modifier = Modifier.size(dimensions.headerButtonSize)
+                    ) {
+                        Icon(
+                            Icons.Filled.CreateNewFolder,
+                            contentDescription = "Create folder",
+                            modifier = Modifier.size(dimensions.headerIconSize)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            trashListing = fileOperationService.listTrash()
+                            showTrashDialog = true
+                        },
+                        modifier = Modifier.size(dimensions.headerButtonSize)
+                    ) {
+                        Icon(
+                            Icons.Filled.DeleteOutline,
+                            contentDescription = "Open trash",
+                            modifier = Modifier.size(dimensions.headerIconSize)
+                        )
+                    }
+                }
             }
             SnackbarHost(
                 hostState = snackbarHostState,

@@ -8,6 +8,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Save
@@ -55,6 +56,7 @@ fun TextEditorColumn(
     fileName: String,
     fileSystemProvider: FileSystemProvider,
     isToolBarVisible: Boolean,
+    isExpanded: Boolean = false,
     dimensions: UiDimensions,
     shape: Shape,
     draft: TextEditorDraft? = null,
@@ -84,6 +86,7 @@ fun TextEditorColumn(
             onTreeDragChanged = onTreeDragChanged,
             onHeaderRightClick = onHeaderRightClick,
             onExpandClick = onExpandClick,
+            isExpanded = isExpanded,
             onCloseRequest = onCloseRequest,
             onDuplicateRequest = onDuplicateRequest,
             canClose = canClose,
@@ -196,6 +199,18 @@ fun TextEditorColumn(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        WithTooltip(if (isExpanded) "Collapse preview" else "Expand preview") {
+                            IconButton(
+                                onClick = onExpandClick,
+                                modifier = Modifier.size(dimensions.headerButtonSize)
+                            ) {
+                                Icon(
+                                    imageVector = if (isExpanded) Icons.Filled.CloseFullscreen else Icons.Filled.OpenInFull,
+                                    contentDescription = if (isExpanded) "Collapse preview" else "Expand preview",
+                                    modifier = Modifier.size(dimensions.headerIconSize)
+                                )
+                            }
+                        }
                         if (isMarkdownDocument) {
                             val markdownAction = if (isMarkdownPreviewVisible) "Edit Markdown" else "Preview Markdown"
                             WithTooltip(markdownAction) {
@@ -255,15 +270,6 @@ fun TextEditorColumn(
                         modifier = Modifier.padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(
-                            onClick = onExpandClick
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.OpenInFull,
-                                contentDescription = "Expand"
-                            )
-                        }
-
                         IconButton(
                             onClick = {
                                 if (onSaveDraft(path, textFieldValue.text)) {
