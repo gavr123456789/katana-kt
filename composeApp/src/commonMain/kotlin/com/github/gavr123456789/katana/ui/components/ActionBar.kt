@@ -22,6 +22,8 @@ fun ActionBar(
     onCopy: () -> Unit,
     onRename: () -> Unit,
     onMove: () -> Unit,
+    showCreateFolderFromSelection: Boolean,
+    onCreateFolderFromSelection: () -> Unit,
     onDelete: () -> Unit,
     showArchive: Boolean,
     onArchive: () -> Unit,
@@ -83,6 +85,14 @@ fun ActionBar(
                 VerticalDivider(modifier = Modifier.height(20.dp))
                 ActionBarButton(Icons.Filled.DriveFileMove, "Move", onMove)
                 VerticalDivider(modifier = Modifier.height(20.dp))
+                if (showCreateFolderFromSelection) {
+                    ActionBarButton(
+                        Icons.Filled.CreateNewFolder,
+                        "Create folder from selection",
+                        onCreateFolderFromSelection
+                    )
+                    VerticalDivider(modifier = Modifier.height(20.dp))
+                }
                 if (showArchive) {
                     ActionBarButton(Icons.Filled.Archive, "Archive files", onArchive)
                     VerticalDivider(modifier = Modifier.height(20.dp))

@@ -564,6 +564,7 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
             operation = "CREATE",
             successful = 1,
             warnings = warnings,
+            pathMappings = mapOf("" to target),
             affectedDirectories = setOf(parent)
         )
     }

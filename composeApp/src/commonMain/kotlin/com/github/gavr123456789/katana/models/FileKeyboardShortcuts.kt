@@ -9,7 +9,10 @@ enum class FileKeyboardCommand {
     RENAME,
     NEW_FILE,
     NEW_FOLDER,
-    DELETE
+    DELETE,
+    TOGGLE_FAVORITES,
+    ARCHIVE,
+    EXTRACT
 }
 
 /** Maps the file-manager shortcuts shared with the Godot implementation. */
@@ -17,18 +20,32 @@ fun fileKeyboardCommand(
     key: Key,
     ctrlPressed: Boolean,
     metaPressed: Boolean,
-    shiftPressed: Boolean
+    shiftPressed: Boolean,
+    macOS: Boolean = false
 ): FileKeyboardCommand? {
     val commandPressed = ctrlPressed || metaPressed
     if (key == Key.F2) return FileKeyboardCommand.RENAME
-    if (key == Key.Delete || key == Key.Backspace) return FileKeyboardCommand.DELETE
-    if (!commandPressed) return null
+    if (!commandPressed) {
+        if (shiftPressed) return null
+        return when {
+            macOS && key == Key.Backspace -> FileKeyboardCommand.DELETE
+            !macOS && key == Key.Delete -> FileKeyboardCommand.DELETE
+            else -> null
+        }
+    }
+
+    if (shiftPressed) {
+        when (key) {
+            Key.F -> return FileKeyboardCommand.TOGGLE_FAVORITES
+            Key.A -> return FileKeyboardCommand.ARCHIVE
+            Key.U -> return FileKeyboardCommand.EXTRACT
+        }
+    }
 
     return when (key) {
         Key.C -> FileKeyboardCommand.COPY
         Key.X -> FileKeyboardCommand.CUT
         Key.V -> FileKeyboardCommand.PASTE
-        Key.R -> FileKeyboardCommand.RENAME
         Key.N -> if (shiftPressed) FileKeyboardCommand.NEW_FOLDER else FileKeyboardCommand.NEW_FILE
         else -> null
     }

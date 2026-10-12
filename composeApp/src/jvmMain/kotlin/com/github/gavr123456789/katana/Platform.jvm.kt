@@ -5,3 +5,5 @@ class JVMPlatform: Platform {
 }
 
 actual fun getPlatform(): Platform = JVMPlatform()
+
+actual fun isMacOS(): Boolean = System.getProperty("os.name").lowercase().contains("mac")

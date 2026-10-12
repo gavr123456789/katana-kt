@@ -304,6 +304,8 @@ fun ColumnFinder(
     var renamePattern by remember { mutableStateOf(TextFieldValue("")) }
     var createDialogFolder by remember { mutableStateOf<Boolean?>(null) }
     var createItemName by remember { mutableStateOf("") }
+    var createFolderFromSelectionPaths by remember { mutableStateOf<List<String>?>(null) }
+    var createFolderParentPath by remember { mutableStateOf<String?>(null) }
     var showTrashDialog by remember { mutableStateOf(false) }
     var trashListing by remember { mutableStateOf(fileOperationService.listTrash()) }
     var pendingConflictPlan by remember { mutableStateOf<FileOperationPlan?>(null) }
@@ -1193,6 +1195,13 @@ fun ColumnFinder(
         }
     }
 
+    val toggleSelectedFavorites: () -> Unit = {
+        val folders = selectedFiles.filter { fileSystemProvider.isDirectory(it) }
+        if (folders.size == selectedFiles.size && folders.isNotEmpty()) {
+            persistSettings(settings.copy(favoritePaths = com.github.gavr123456789.katana.data.toggleFavoritePaths(settings.favoritePaths, folders)))
+        }
+    }
+
     val handleFileShortcut: (FileKeyboardCommand) -> Unit = { command ->
         when (command) {
             FileKeyboardCommand.COPY, FileKeyboardCommand.CUT -> {
@@ -1226,6 +1235,9 @@ fun ColumnFinder(
             FileKeyboardCommand.NEW_FILE -> { createDialogFolder = false; createItemName = "" }
             FileKeyboardCommand.NEW_FOLDER -> { createDialogFolder = true; createItemName = "" }
             FileKeyboardCommand.DELETE -> requestDeleteSelected()
+            FileKeyboardCommand.TOGGLE_FAVORITES -> toggleSelectedFavorites()
+            FileKeyboardCommand.ARCHIVE -> if (fileOperationService.supportsArchiveCreation) archiveSelectedFiles()
+            FileKeyboardCommand.EXTRACT -> if (fileOperationService.supportsArchiveExtraction) extractSelectedArchives()
         }
     }
 
@@ -1269,6 +1281,18 @@ fun ColumnFinder(
                 onCopy = { startTransfer(FileOperation.COPY) },
                 onRename = requestRenameSelected,
                 onMove = { startTransfer(FileOperation.MOVE) },
+                showCreateFolderFromSelection = selectedFiles.size > 1,
+                onCreateFolderFromSelection = {
+                    val sources = topLevelFilePaths(selectedFiles.toList())
+                    val commonParent = sources.map(::getParentPath).distinct().singleOrNull()
+                    val anchorParent = selectionAnchor?.directoryPath?.takeIf { parent ->
+                        sources.any { getParentPath(it) == parent }
+                    }
+                    createFolderFromSelectionPaths = sources
+                    createFolderParentPath = commonParent ?: anchorParent ?: activePath
+                    createItemName = ""
+                    createDialogFolder = true
+                },
                 onDelete = requestDeleteSelected,
                 showArchive = fileOperationService.supportsArchiveCreation && selectedFiles.isNotEmpty(),
                 onArchive = archiveSelectedFiles,
@@ -1278,12 +1302,7 @@ fun ColumnFinder(
                 canToggleFavorites = selectedFiles.isNotEmpty() && selectedFiles.all { fileSystemProvider.isDirectory(it) },
                 allSelectedAreFavorites = selectedFiles.isNotEmpty() &&
                     selectedFiles.all { fileSystemProvider.isDirectory(it) && it in settings.favoritePaths },
-                onToggleFavorites = {
-                    val folders = selectedFiles.filter { fileSystemProvider.isDirectory(it) }
-                    if (folders.size == selectedFiles.size && folders.isNotEmpty()) {
-                        persistSettings(settings.copy(favoritePaths = com.github.gavr123456789.katana.data.toggleFavoritePaths(settings.favoritePaths, folders)))
-                    }
-                },
+                onToggleFavorites = toggleSelectedFavorites,
                 onDismiss = {
                     selectedFiles = setOf()
                     selectionAnchor = null
@@ -1355,8 +1374,13 @@ fun ColumnFinder(
                 FileCreationDialog(
                     folder = folder,
                     name = createItemName,
+                    selectedItemsToMove = createFolderFromSelectionPaths?.size ?: 0,
                     onNameChange = { createItemName = it },
-                    onDismiss = { createDialogFolder = null },
+                    onDismiss = {
+                        createDialogFolder = null
+                        createFolderFromSelectionPaths = null
+                        createFolderParentPath = null
+                    },
                     onCreate = {
                         val targetColumn = navigationTreeColumnLocation(state, selectedTargetColumnIdentity)
                             ?.let { location ->
@@ -1374,15 +1398,62 @@ fun ColumnFinder(
                                 .firstNotNullOfOrNull { tree -> tree.columns.lastOrNull { it is ColumnType.Directory }?.path }
                                 ?: fileSystemProvider.getUserHome()
                         }
-                        val result = if (folder) {
-                            fileOperationService.createDirectory(targetDirectory, createItemName)
+                        val groupingSources = createFolderFromSelectionPaths
+                        val createParentDirectory = if (folder && groupingSources != null) {
+                            createFolderParentPath ?: targetDirectory
                         } else {
-                            fileOperationService.createFile(targetDirectory, createItemName)
+                            targetDirectory
+                        }
+                        val result = if (folder) {
+                            fileOperationService.createDirectory(createParentDirectory, createItemName)
+                        } else {
+                            fileOperationService.createFile(createParentDirectory, createItemName)
                         }
                         reportOperationResult(result)
-                        if (result.successful > 0) syncStateAfterChange(result)
+                        if (result.successful > 0) {
+                            syncStateAfterChange(result)
+                            if (folder && groupingSources != null) {
+                                val createdFolderPath = result.pathMappings[""]
+                                if (createdFolderPath == null) {
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar("Could not locate the new folder")
+                                    }
+                                } else {
+                                    val initialPlan = fileOperationService.plan(
+                                        operation = FileOperation.MOVE,
+                                        sources = groupingSources,
+                                        destinationDirectory = createdFolderPath,
+                                        conflictPolicy = ConflictPolicy.ASK
+                                    )
+                                    val seenDestinations = mutableSetOf<String>()
+                                    val duplicateDestinations = linkedSetOf<String>()
+                                    val steps = initialPlan.steps.map { step ->
+                                        val destination = step.destination
+                                        if (destination != null && !seenDestinations.add(destination)) {
+                                            duplicateDestinations += destination
+                                            step.copy(conflict = true)
+                                        } else {
+                                            step
+                                        }
+                                    }
+                                    val plan = initialPlan.copy(
+                                        steps = steps,
+                                        conflicts = (initialPlan.conflicts + duplicateDestinations).distinct()
+                                    )
+                                    when {
+                                        plan.validationErrors.isNotEmpty() -> {
+                                            reportOperationResult(fileOperationService.execute(plan))
+                                        }
+                                        plan.conflicts.isNotEmpty() -> pendingConflictPlan = plan
+                                        else -> executeTransfer(plan, ConflictPolicy.ASK)
+                                    }
+                                }
+                            }
+                        }
                         createDialogFolder = null
                         createItemName = ""
+                        createFolderFromSelectionPaths = null
+                        createFolderParentPath = null
                     }
                 )
             }

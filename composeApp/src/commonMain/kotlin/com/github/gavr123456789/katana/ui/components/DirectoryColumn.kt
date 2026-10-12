@@ -41,6 +41,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
@@ -52,6 +53,7 @@ import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
+import com.github.gavr123456789.katana.isMacOS
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.github.gavr123456789.katana.models.navigationTreeIndexForKey
@@ -70,6 +72,7 @@ import com.github.gavr123456789.katana.models.FileSystemItem
 import com.github.gavr123456789.katana.models.SortType
 import com.github.gavr123456789.katana.utils.getFileIcon
 import com.github.gavr123456789.katana.utils.getFileName
+import com.github.gavr123456789.katana.utils.isLetterCodePoint
 import com.github.gavr123456789.katana.ui.UiDimensions
 
 private data class DirectoryDisplayItem(
@@ -78,7 +81,7 @@ private data class DirectoryDisplayItem(
 )
 
 private fun printableCharacter(event: KeyEvent): String? {
-    if (event.type != KeyEventType.KeyDown || event.isCtrlPressed || event.isMetaPressed) return null
+    if (event.type != KeyEventType.KeyDown || event.isAltPressed || event.isCtrlPressed || event.isMetaPressed) return null
     if (event.key == Key.Spacebar ||
         event.key == Key.DirectionLeft ||
         event.key == Key.DirectionRight ||
@@ -87,6 +90,7 @@ private fun printableCharacter(event: KeyEvent): String? {
     ) return null
     val codePoint = event.utf16CodePoint
     if (codePoint < 0x20 || codePoint > 0x10FFFF || codePoint in 0x7F..0x9F) return null
+    if (!isLetterCodePoint(codePoint)) return null
 
     return if (codePoint <= 0xFFFF) {
         codePoint.toChar().toString()
@@ -376,7 +380,8 @@ fun DirectoryColumn(
                         key = event.key,
                         ctrlPressed = event.isCtrlPressed,
                         metaPressed = event.isMetaPressed,
-                        shiftPressed = event.isShiftPressed
+                        shiftPressed = event.isShiftPressed,
+                        macOS = isMacOS()
                     )
                 } else null
                 if (fileCommand != null) {
@@ -619,7 +624,9 @@ fun DirectoryColumn(
             ) {
                 OutlinedTextField(
                     value = filterQuery,
-                    onValueChange = { filterQuery = it },
+                    onValueChange = { value ->
+                        filterQuery = value.filter { !it.isSurrogate() && it.isLetter() }
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = dimensions.rowHorizontalPadding, vertical = 6.dp)

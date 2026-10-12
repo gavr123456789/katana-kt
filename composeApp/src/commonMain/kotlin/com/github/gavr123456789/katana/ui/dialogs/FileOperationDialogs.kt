@@ -32,6 +32,7 @@ import com.github.gavr123456789.katana.TrashedItem
 fun FileCreationDialog(
     folder: Boolean,
     name: String,
+    selectedItemsToMove: Int = 0,
     onNameChange: (String) -> Unit,
     onDismiss: () -> Unit,
     onCreate: () -> Unit
@@ -44,19 +45,34 @@ fun FileCreationDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (folder) "Create folder" else "Create file") },
-        text = {
-            TextField(
-                value = name,
-                onValueChange = onNameChange,
-                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
-                singleLine = true,
-                label = { Text("Name") },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { onCreate() })
+        title = {
+            Text(
+                if (folder && selectedItemsToMove > 0) "Create folder from selection"
+                else if (folder) "Create folder"
+                else "Create file"
             )
         },
-        confirmButton = { Button(onClick = onCreate) { Text("Create") } },
+        text = {
+            Column {
+                if (folder && selectedItemsToMove > 0) {
+                    Text("$selectedItemsToMove selected item(s) will be moved into this folder")
+                }
+                TextField(
+                    value = name,
+                    onValueChange = onNameChange,
+                    modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+                    singleLine = true,
+                    label = { Text("Name") },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { onCreate() })
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = onCreate) {
+                Text(if (folder && selectedItemsToMove > 0) "Create and move" else "Create")
+            }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
