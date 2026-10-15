@@ -190,7 +190,19 @@ fun sortDirectoryNavigationTransition(
         ?.takeIf { newSelectedIndex >= 0 }
         ?.let { item ->
             when {
-                item.isDirectory -> ColumnType.Directory(loadDirectory(item.path))
+                item.isDirectory -> {
+                    val loadedData = loadDirectory(item.path)
+                    val inheritedData = if (sortType == SortType.SIZE && newOrder != SortOrder.NONE) {
+                        loadedData.copy(
+                            sortType = sortType,
+                            sortOrder = newOrder,
+                            items = sortItems(loadedData.items, sortType, newOrder)
+                        )
+                    } else {
+                        loadedData
+                    }
+                    ColumnType.Directory(inheritedData)
+                }
                 isImageFile(item) -> ColumnType.ImagePreview(item.path, item.name)
                 isAudioFile(item) -> ColumnType.AudioPreview(item.path, item.name)
                 isVideoFile(item) -> ColumnType.VideoPreview(item.path, item.name)

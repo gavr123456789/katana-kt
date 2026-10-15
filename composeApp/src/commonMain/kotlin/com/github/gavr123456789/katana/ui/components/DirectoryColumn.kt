@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -29,6 +30,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -53,6 +55,7 @@ import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
+import com.github.gavr123456789.katana.FileSystemProvider
 import com.github.gavr123456789.katana.isMacOS
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -69,16 +72,101 @@ import com.github.gavr123456789.katana.models.toggleCollapsedDirectoryGroup
 import com.github.gavr123456789.katana.models.isToggleAllDirectoryGroupsShortcut
 import com.github.gavr123456789.katana.models.toggleAllCollapsedDirectoryGroups
 import com.github.gavr123456789.katana.models.FileSystemItem
+import com.github.gavr123456789.katana.models.SortOrder
 import com.github.gavr123456789.katana.models.SortType
 import com.github.gavr123456789.katana.utils.getFileIcon
 import com.github.gavr123456789.katana.utils.getFileName
 import com.github.gavr123456789.katana.utils.isLetterCodePoint
 import com.github.gavr123456789.katana.ui.UiDimensions
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 private data class DirectoryDisplayItem(
     val sourceIndex: Int,
     val item: FileSystemItem
 )
+
+private const val BYTES_PER_MEGABYTE = 1_000_000L
+private const val BYTES_PER_GIGABYTE = 1_000_000_000L
+private const val SIZE_LABEL_MIN_BYTES = 20 * BYTES_PER_MEGABYTE
+
+private fun formatDirectoryItemSize(sizeBytes: Long): String {
+    val safeSize = sizeBytes.coerceAtLeast(0L)
+    if (safeSize < BYTES_PER_GIGABYTE) {
+        return "${safeSize / BYTES_PER_MEGABYTE} MB"
+    }
+
+    val wholeGigabytes = safeSize / BYTES_PER_GIGABYTE
+    val remainder = safeSize % BYTES_PER_GIGABYTE
+    val roundedTenths = (remainder * 10 + BYTES_PER_GIGABYTE / 2) / BYTES_PER_GIGABYTE
+    return if (roundedTenths == 10L) {
+        "${wholeGigabytes + 1}.0 GB"
+    } else {
+        "$wholeGigabytes.$roundedTenths GB"
+    }
+}
+
+private suspend fun recursiveDirectoryItemSizes(
+    items: List<FileSystemItem>,
+    rootPath: String,
+    fileSystemProvider: FileSystemProvider
+): Map<String, Long> = withContext(Dispatchers.Default) {
+    val sizes = mutableMapOf<String, Long>()
+    val directoryContents = mutableMapOf(rootPath to items)
+    val directoryScanOrder = mutableListOf(rootPath)
+    val pendingDirectories = mutableListOf<Pair<String, Int>>()
+    val visitedDirectories = mutableSetOf(normalizeSizePath(rootPath))
+    items.forEach { item ->
+        if (item.isDirectory) {
+            pendingDirectories += item.path to 1
+        } else {
+            sizes[item.path] = item.size.coerceAtLeast(0L)
+        }
+    }
+    val context = currentCoroutineContext()
+
+    while (pendingDirectories.isNotEmpty()) {
+        context.ensureActive()
+        val (directoryPath, depth) = pendingDirectories.removeAt(pendingDirectories.lastIndex)
+        if (!visitedDirectories.add(normalizeSizePath(directoryPath))) continue
+        val children = fileSystemProvider.listFiles(directoryPath)
+        directoryContents[directoryPath] = children
+        directoryScanOrder += directoryPath
+        children.forEach { child ->
+            context.ensureActive()
+            if (child.isDirectory) {
+                if (depth < 256) pendingDirectories += child.path to depth + 1
+            } else {
+                sizes[child.path] = child.size.coerceAtLeast(0L)
+            }
+        }
+    }
+
+    directoryScanOrder.asReversed().forEach { directoryPath ->
+        context.ensureActive()
+        val totalSize = directoryContents[directoryPath].orEmpty().fold(0L) { total, child ->
+            val childSize = sizes[child.path] ?: child.size.coerceAtLeast(0L)
+            addDirectorySize(total, childSize)
+        }
+        sizes[directoryPath] = totalSize
+    }
+
+    sizes.toMap()
+}
+
+private fun addDirectorySize(total: Long, size: Long): Long {
+    val safeSize = size.coerceAtLeast(0L)
+    return if (Long.MAX_VALUE - total < safeSize) Long.MAX_VALUE else total + safeSize
+}
+
+private fun normalizeSizePath(path: String): String {
+    val normalized = path.replace('\\', '/')
+    val isRoot = normalized == "/" ||
+        (normalized.length == 3 && normalized[1] == ':' && normalized[2] == '/')
+    return if (isRoot) normalized else normalized.trimEnd('/')
+}
 
 private fun printableCharacter(event: KeyEvent): String? {
     if (event.type != KeyEventType.KeyDown || event.isAltPressed || event.isCtrlPressed || event.isMetaPressed) return null
@@ -105,6 +193,9 @@ private fun printableCharacter(event: KeyEvent): String? {
 @Composable
 fun DirectoryColumn(
     columnData: ColumnData,
+    fileSystemProvider: FileSystemProvider,
+    cachedRecursiveDirectorySizes: Map<String, Long>,
+    onRecursiveDirectorySizesCalculated: (Map<String, Long>) -> Unit,
     columnTitle: String = getFileName(columnData.path),
     selectedIndex: Int,
     selectedFiles: Set<String>,
@@ -160,9 +251,83 @@ fun DirectoryColumn(
     var isFilterOpen by remember(columnData.path) { mutableStateOf(false) }
     var isFilterInputFocused by remember(columnData.path) { mutableStateOf(false) }
     val filterFocusRequester = remember(columnData.path) { FocusRequester() }
-    val displayedEntries = remember(columnData.items, filterQuery) {
-        columnData.items.mapIndexed { index, item -> DirectoryDisplayItem(index, item) }
-            .filter { entry -> filterQuery.isEmpty() || entry.item.name.contains(filterQuery, ignoreCase = true) }
+    val isSizeSortActive = columnData.sortType == SortType.SIZE && columnData.sortOrder != SortOrder.NONE
+    val itemSizeSnapshot = remember(columnData.items) {
+        columnData.items.map { it.path to it.size }.sortedBy { it.first }
+    }
+    val cachedVisibleItemSizes = remember(columnData.items, cachedRecursiveDirectorySizes) {
+        columnData.items.map { it.path to cachedRecursiveDirectorySizes[it.path] }
+    }
+    var recursiveItemSizes by remember(columnData.path) { mutableStateOf<Map<String, Long>?>(null) }
+    var isCalculatingItemSizes by remember(columnData.path) { mutableStateOf(false) }
+    LaunchedEffect(columnData.path, itemSizeSnapshot, cachedVisibleItemSizes, isSizeSortActive) {
+        recursiveItemSizes = null
+        if (!isSizeSortActive) {
+            isCalculatingItemSizes = false
+            return@LaunchedEffect
+        }
+        if (cachedVisibleItemSizes.all { it.second != null }) {
+            recursiveItemSizes = cachedVisibleItemSizes.associate { (path, _) ->
+                path to cachedRecursiveDirectorySizes.getValue(path)
+            }
+            isCalculatingItemSizes = false
+            return@LaunchedEffect
+        }
+        isCalculatingItemSizes = true
+        try {
+            val calculatedSizes = recursiveDirectoryItemSizes(
+                items = columnData.items,
+                rootPath = columnData.path,
+                fileSystemProvider = fileSystemProvider
+            )
+            recursiveItemSizes = columnData.items.associate { item ->
+                item.path to (calculatedSizes[item.path] ?: 0L)
+            }
+            onRecursiveDirectorySizesCalculated(calculatedSizes)
+        } finally {
+            isCalculatingItemSizes = false
+        }
+    }
+    val itemSizeTotal = remember(recursiveItemSizes) {
+        recursiveItemSizes?.values?.fold(0L) { total, size ->
+            if (Long.MAX_VALUE - total < size) Long.MAX_VALUE else total + size
+        }
+    }
+    val itemSizeShares = remember(recursiveItemSizes, itemSizeTotal) {
+        if (itemSizeTotal == null || itemSizeTotal == 0L) {
+            emptyMap()
+        } else {
+            recursiveItemSizes.orEmpty().mapValues { (_, size) ->
+                (size.toDouble() / itemSizeTotal.toDouble()).toFloat().coerceIn(0f, 1f)
+            }
+        }
+    }
+    val orderedEntries = remember(
+        columnData.items,
+        recursiveItemSizes,
+        columnData.sortType,
+        columnData.sortOrder
+    ) {
+        val entries = columnData.items.mapIndexed { index, item -> DirectoryDisplayItem(index, item) }
+        if (columnData.sortType != SortType.SIZE || columnData.sortOrder == SortOrder.NONE) {
+            entries
+        } else {
+            val comparator = compareBy<DirectoryDisplayItem> {
+                recursiveItemSizes?.get(it.item.path) ?: it.item.size
+            }.thenBy { it.item.name.lowercase() }
+            val directories = entries.filter { it.item.isDirectory }.sortedWith(comparator)
+            val files = entries.filterNot { it.item.isDirectory }.sortedWith(comparator)
+            if (columnData.sortOrder == SortOrder.DESCENDING) {
+                directories.reversed() + files.reversed()
+            } else {
+                directories + files
+            }
+        }
+    }
+    val displayedEntries = remember(orderedEntries, filterQuery) {
+        orderedEntries.filter { entry ->
+            filterQuery.isEmpty() || entry.item.name.contains(filterQuery, ignoreCase = true)
+        }
     }
     val displayedItems = remember(displayedEntries) { displayedEntries.map { it.item } }
     val shouldGroup = columnData.sortType == SortType.DATE || columnData.sortType == SortType.TYPE
@@ -822,6 +987,9 @@ fun DirectoryColumn(
                                     isKeyboardFocused = hasKeyboardFocus && isKeyboardNavigationActive &&
                                         !isFilterInputFocused && itemIndex == keyboardFocusedIndex,
                                     dimensions = dimensions,
+                                    sizeShare = itemSizeShares[item.path],
+                                    sizeBytes = recursiveItemSizes?.get(item.path),
+                                    isSizeLoading = isCalculatingItemSizes && isSizeSortActive,
                                     onFocus = {
                                         focusRequester.requestFocus()
                                         isKeyboardNavigationActive = false
@@ -850,6 +1018,9 @@ fun DirectoryColumn(
                             isKeyboardFocused = hasKeyboardFocus && isKeyboardNavigationActive &&
                                 !isFilterInputFocused && displayIndex == keyboardFocusedIndex,
                             dimensions = dimensions,
+                            sizeShare = itemSizeShares[item.path],
+                            sizeBytes = recursiveItemSizes?.get(item.path),
+                            isSizeLoading = isCalculatingItemSizes && isSizeSortActive,
                             onFocus = {
                                 focusRequester.requestFocus()
                                 isKeyboardNavigationActive = false
@@ -876,10 +1047,17 @@ fun FileItemRow(
     isMultiSelected: Boolean,
     isKeyboardFocused: Boolean,
     dimensions: UiDimensions,
+    sizeShare: Float? = null,
+    sizeBytes: Long? = null,
+    isSizeLoading: Boolean = false,
     onFocus: () -> Unit,
     onClick: (Boolean, Boolean) -> Unit,
     onRightClick: () -> Unit
 ) {
+    val animatedSizeShare by animateFloatAsState(
+        targetValue = sizeShare?.coerceIn(0f, 1f) ?: 0f,
+        animationSpec = tween(420)
+    )
     val backgroundColor = when {
         isMultiSelected -> MaterialTheme.colorScheme.secondaryContainer
         isSelected && isKeyboardFocused -> Color(0xFF5A3038)
@@ -887,11 +1065,32 @@ fun FileItemRow(
         isKeyboardFocused -> MaterialTheme.colorScheme.tertiaryContainer
         else -> Color.Transparent
     }
+    val sizeBarColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+    val rowTextColor = when {
+        isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
+        isMultiSelected -> MaterialTheme.colorScheme.onSecondaryContainer
+        isKeyboardFocused -> MaterialTheme.colorScheme.onTertiaryContainer
+        fileItem.isDirectory -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val sizeLabel = if (sizeBytes != null && sizeBytes > SIZE_LABEL_MIN_BYTES) {
+        formatDirectoryItemSize(sizeBytes)
+    } else {
+        null
+    }
 
-    Row(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .background(backgroundColor)
+            .drawBehind {
+                if (animatedSizeShare > 0f) {
+                    drawRect(
+                        color = sizeBarColor,
+                        size = androidx.compose.ui.geometry.Size(size.width * animatedSizeShare, size.height)
+                    )
+                }
+            }
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
@@ -912,35 +1111,53 @@ fun FileItemRow(
                         }
                     }
                 }
-            }
-            .padding(horizontal = dimensions.rowHorizontalPadding, vertical = dimensions.rowVerticalPadding),
-        verticalAlignment = Alignment.CenterVertically
+            },
+        contentAlignment = Alignment.CenterStart
     ) {
-        // Icon indicator
-        Icon(
-            imageVector = getFileIcon(fileItem),
-            contentDescription = if (fileItem.isDirectory) "Folder" else "File",
-            modifier = Modifier.padding(end = 8.dp).size(dimensions.iconSize),
-            tint = when {
-                isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
-                isMultiSelected -> MaterialTheme.colorScheme.onSecondaryContainer
-                isKeyboardFocused -> MaterialTheme.colorScheme.onTertiaryContainer
-                fileItem.isDirectory -> MaterialTheme.colorScheme.primary
-                else -> MaterialTheme.colorScheme.onSurface
-            }
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = dimensions.rowHorizontalPadding, vertical = dimensions.rowVerticalPadding),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // icon indicator
+            Icon(
+                imageVector = getFileIcon(fileItem),
+                contentDescription = if (fileItem.isDirectory) "Folder" else "File",
+                modifier = Modifier.padding(end = 8.dp).size(dimensions.iconSize),
+                tint = when {
+                    isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
+                    isMultiSelected -> MaterialTheme.colorScheme.onSecondaryContainer
+                    isKeyboardFocused -> MaterialTheme.colorScheme.onTertiaryContainer
+                    fileItem.isDirectory -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.onSurface
+                }
+            )
 
-        // File name
-        Text(
-            text = fileItem.name,
-            style = MaterialTheme.typography.bodyMedium.copy(fontSize = dimensions.contentTextSize),
-            color = when {
-                isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
-                isMultiSelected -> MaterialTheme.colorScheme.onSecondaryContainer
-                isKeyboardFocused -> MaterialTheme.colorScheme.onTertiaryContainer
-                fileItem.isDirectory -> MaterialTheme.colorScheme.primary
-                else -> MaterialTheme.colorScheme.onSurface
+            // file name
+            Text(
+                text = fileItem.name,
+                modifier = if (sizeLabel == null) Modifier else Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = dimensions.contentTextSize),
+                color = rowTextColor
+            )
+            if (sizeLabel != null) {
+                Text(
+                    text = sizeLabel,
+                    modifier = Modifier.padding(start = 8.dp),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontSize = dimensions.contentTextSize * 0.85f
+                    ),
+                    color = rowTextColor.copy(alpha = 0.8f)
+                )
             }
-        )
+        }
+        if (isSizeLoading) {
+            LinearProgressIndicator(
+                modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().height(2.dp),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                trackColor = Color.Transparent
+            )
+        }
     }
 }

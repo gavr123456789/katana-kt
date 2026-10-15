@@ -113,6 +113,9 @@ fun ColumnFinder(
     var settings by remember { mutableStateOf(settingsManager.load()) }
     val dimensions = remember(settings.size) { getDimensions(settings.size) }
     var mountedVolumes by remember { mutableStateOf(emptyList<MountedVolume>()) }
+    var recursiveDirectorySizeCache by remember(fileSystemProvider) {
+        mutableStateOf(emptyMap<String, Long>())
+    }
 
     LaunchedEffect(fileSystemProvider) {
         while (true) {
@@ -690,6 +693,7 @@ fun ColumnFinder(
     }
 
     val refreshOpenDirectories: (Set<String>) -> Unit = { paths ->
+        recursiveDirectorySizeCache = emptyMap()
         val refreshedState = refreshNavigationTreeDirectories(
             state = state,
             changedPaths = paths,
@@ -722,6 +726,7 @@ fun ColumnFinder(
 
     val openDirectoryRoot: (String) -> Unit = { path ->
         if (fileSystemProvider.isDirectory(path)) {
+            recursiveDirectorySizeCache = emptyMap()
             directoryListingCache.invalidate(path)
             val rootColumn = ColumnType.Directory(loadColumnWithSavedSort(path, directoryListingCache, settings.directorySortPreferences))
             requestFinderState(replaceLastNavigationTreeRoot(state, rootColumn))
@@ -799,6 +804,7 @@ fun ColumnFinder(
     }
 
     val syncStateAfterChange: (FileOperationResult?) -> Unit = { operationResult ->
+        if (operationResult != null) recursiveDirectorySizeCache = emptyMap()
         operationResult?.let { result ->
             directoryListingCache.invalidateMany(result.affectedDirectories)
             result.pathMappings.forEach { (sourcePath, destinationPath) ->
@@ -2009,7 +2015,7 @@ fun ColumnFinder(
                                             } else {
                                                 stableColumnIdentity
                                             }
-                                            if (previewTarget != null && previewTarget.folderPath == path &&
+                                            val loadedData = if (previewTarget != null && previewTarget.folderPath == path &&
                                                 previewTarget.sourceColumnIdentity == expectedSourceIdentity &&
                                                 previewData != null
                                             ) {
@@ -2020,6 +2026,33 @@ fun ColumnFinder(
                                                     directoryListingCache,
                                                     settings.directorySortPreferences
                                                 )
+                                            }
+                                            if (column.data.sortType == SortType.SIZE &&
+                                                column.data.sortOrder != SortOrder.NONE
+                                            ) {
+                                                val inheritedPreference = DirectorySortPreference(
+                                                    SortType.SIZE,
+                                                    column.data.sortOrder
+                                                )
+                                                if (settings.directorySortPreferences[path] != inheritedPreference) {
+                                                    persistSettings(
+                                                        settings.copy(
+                                                            directorySortPreferences = settings.directorySortPreferences +
+                                                                (path to inheritedPreference)
+                                                        )
+                                                    )
+                                                }
+                                                loadedData.copy(
+                                                    sortType = inheritedPreference.sortType,
+                                                    sortOrder = inheritedPreference.sortOrder,
+                                                    items = sortItems(
+                                                        loadedData.items,
+                                                        inheritedPreference.sortType,
+                                                        inheritedPreference.sortOrder
+                                                    )
+                                                )
+                                            } else {
+                                                loadedData
                                             }
                                         }
                                         val openFolderPreview: () -> Pair<KeyboardFolderPreviewTarget, OpenNavigationItemTransition>? = {
@@ -2044,6 +2077,11 @@ fun ColumnFinder(
                                         }
                                         DirectoryColumn(
                                             columnData = column.data,
+                                            fileSystemProvider = fileSystemProvider,
+                                            cachedRecursiveDirectorySizes = recursiveDirectorySizeCache,
+                                            onRecursiveDirectorySizesCalculated = { calculatedSizes ->
+                                                recursiveDirectorySizeCache = recursiveDirectorySizeCache + calculatedSizes
+                                            },
                                             columnTitle = fileSystemProvider.displayNameWithHomeAlias(column.data.path),
                                             selectedIndex = stableColumnLocation?.let { location ->
                                                 state.navigationTrees[location.treeIndex].selectedIndices
@@ -2441,8 +2479,20 @@ fun ColumnFinder(
                                                         sortType = sortType,
                                                         loadDirectory = loadDirectory
                                                     ) ?: return@DirectoryColumn
-                                                    val nextSortPreferences = settings.directorySortPreferences +
+                                                    val baseSortPreferences = settings.directorySortPreferences +
                                                         (transition.path to DirectorySortPreference(transition.sortType, transition.sortOrder))
+                                                    val selectedChildDirectory = navigationColumnIndex(transition.state, identity)
+                                                        ?.let { transition.state.columns.getOrNull(it + 1) as? ColumnType.Directory }
+                                                    val nextSortPreferences = if (sortType == SortType.SIZE &&
+                                                        selectedChildDirectory != null
+                                                    ) {
+                                                        baseSortPreferences + (
+                                                            selectedChildDirectory.path to
+                                                                DirectorySortPreference(sortType, transition.sortOrder)
+                                                            )
+                                                    } else {
+                                                        baseSortPreferences
+                                                    }
                                                     if (nextSortPreferences != settings.directorySortPreferences) {
                                                         persistSettings(settings.copy(directorySortPreferences = nextSortPreferences))
                                                     }
