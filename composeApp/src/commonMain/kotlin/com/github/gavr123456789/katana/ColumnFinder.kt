@@ -2413,12 +2413,12 @@ fun ColumnFinder(
                                                 if (isFolderPreview) {
                                                     val sortOrder = if (column.data.sortType == sortType) {
                                                         when (column.data.sortOrder) {
-                                                            SortOrder.NONE -> SortOrder.ASCENDING
+                                                            SortOrder.NONE -> initialDirectorySortOrder(sortType)
                                                             SortOrder.ASCENDING -> SortOrder.DESCENDING
                                                             SortOrder.DESCENDING -> SortOrder.ASCENDING
                                                         }
                                                     } else {
-                                                        SortOrder.ASCENDING
+                                                        initialDirectorySortOrder(sortType)
                                                     }
                                                     val sortedData = column.data.copy(
                                                         sortType = sortType,

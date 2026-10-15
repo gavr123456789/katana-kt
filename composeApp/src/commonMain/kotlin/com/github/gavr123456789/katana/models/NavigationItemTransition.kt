@@ -169,12 +169,12 @@ fun sortDirectoryNavigationTransition(
     val currentData = currentColumn.data
     val newOrder = if (currentData.sortType == sortType) {
         when (currentData.sortOrder) {
-            SortOrder.NONE -> SortOrder.ASCENDING
+            SortOrder.NONE -> initialDirectorySortOrder(sortType)
             SortOrder.ASCENDING -> SortOrder.DESCENDING
             SortOrder.DESCENDING -> SortOrder.ASCENDING
         }
     } else {
-        SortOrder.ASCENDING
+        initialDirectorySortOrder(sortType)
     }
 
     val oldSelectedIndex = tree.selectedIndices.getOrElse(location.columnIndex) { -1 }

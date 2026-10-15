@@ -29,6 +29,11 @@ fun App(onRequestDirectoryAccess: (((String) -> Unit) -> Unit)? = null) {
 
         error = Color(0xFFE57373),
         onError = Color(0xFF2A0000),
+
+        // snackbars and tooltips use inverse colors so keep them dark too
+        inverseSurface = Color(0xFF3A3A3A),
+        inverseOnSurface = Color(0xFFEAEAEA),
+        inversePrimary = Color(0xFFF2A65A),
     )
 
     ColumnFinder(theme = katanaBlackOrangeScheme, onRequestDirectoryAccess = onRequestDirectoryAccess)

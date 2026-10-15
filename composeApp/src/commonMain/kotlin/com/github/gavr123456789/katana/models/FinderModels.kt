@@ -12,6 +12,11 @@ enum class SortOrder {
     NONE, ASCENDING, DESCENDING
 }
 
+fun initialDirectorySortOrder(sortType: SortType): SortOrder = when (sortType) {
+    SortType.SIZE, SortType.DATE -> SortOrder.DESCENDING
+    SortType.NAME, SortType.TYPE -> SortOrder.ASCENDING
+}
+
 data class ColumnData(
     val path: String,
     val items: List<FileSystemItem>,
