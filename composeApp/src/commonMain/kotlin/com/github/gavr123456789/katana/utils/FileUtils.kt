@@ -2,6 +2,7 @@ package com.github.gavr123456789.katana.utils
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.github.gavr123456789.katana.models.ColumnData
 import com.github.gavr123456789.katana.models.ColumnType
@@ -204,8 +205,9 @@ fun isTextFile(item: FileSystemItem): Boolean =
     !item.isDirectory && FileTypeRegistry.categoryForFileName(item.name) == FileCategory.TEXT
 
 // Function to get appropriate icon for files and folders
-fun getFileIcon(item: FileSystemItem): ImageVector {
+fun getFileIcon(item: FileSystemItem, isEmptyDirectory: Boolean = false): ImageVector {
     if (item.isDirectory) {
+        if (isEmptyDirectory) return Icons.Outlined.Folder
         // Check for special folders
         return when (item.name.lowercase()) {
             "music", "музыка" -> Icons.Filled.MusicNote

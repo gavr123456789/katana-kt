@@ -114,6 +114,13 @@ actual class FileSystemProvider {
 
     actual fun displayPath(path: String): String = path
 
+    actual fun isDirectoryEmpty(path: String): Boolean? {
+        if (!IOSFolderAccess.canAccess(path)) return null
+        val names = fileManager.contentsOfDirectoryAtPath(path, error = null) as? List<*> ?: return null
+        if (names.any { it !is String }) return null
+        return names.none { !(it as String).startsWith('.') }
+    }
+
     actual fun listFiles(path: String): List<FileSystemItem> {
         if (!IOSFolderAccess.canAccess(path)) return emptyList()
         val names = fileManager.contentsOfDirectoryAtPath(path, error = null) as? List<*> ?: return emptyList()

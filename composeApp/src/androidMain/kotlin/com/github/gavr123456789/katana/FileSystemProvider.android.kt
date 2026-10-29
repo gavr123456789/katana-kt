@@ -24,6 +24,12 @@ actual class FileSystemProvider {
 
     actual fun displayPath(path: String): String = AndroidSafFiles.displayPath(path)
 
+    actual fun isDirectoryEmpty(path: String): Boolean? {
+        if (AndroidSafFiles.isSafPath(path)) return AndroidSafFiles.isDirectoryEmpty(path)
+        if (!AndroidSafFiles.isPrivatePath(path)) return null
+        return runCatching { File(path).listFiles()?.none { !it.isHidden } }.getOrNull()
+    }
+
     actual fun listFiles(path: String): List<FileSystemItem> {
         if (AndroidSafFiles.isSafPath(path)) {
             return AndroidSafFiles.listChildren(path)

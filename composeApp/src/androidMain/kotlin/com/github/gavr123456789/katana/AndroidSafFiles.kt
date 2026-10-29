@@ -102,6 +102,26 @@ internal object AndroidSafFiles {
     fun isSafPathAtOrBelow(path: String, rootPath: String): Boolean =
         path == rootPath || path.startsWith("$rootPath/")
 
+    fun isDirectoryEmpty(path: String): Boolean? {
+        val context = appContext ?: return null
+        val tree = treeUri(path) ?: return null
+        val directory = resolveDocumentUri(context.contentResolver, path) ?: return null
+        val parentId = runCatching { DocumentsContract.getDocumentId(directory) }.getOrNull() ?: return null
+        val children = runCatching {
+            DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentId)
+        }.getOrNull() ?: return null
+        val projection = arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+        return query(context.contentResolver, children, projection) { cursor ->
+            val nameIndex = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            if (nameIndex < 0) return@query null
+            while (cursor.moveToNext()) {
+                val name = cursor.getString(nameIndex) ?: return@query null
+                if (!name.startsWith('.')) return@query false
+            }
+            true
+        }
+    }
+
     fun listChildren(path: String): List<AndroidDocumentInfo> {
         val context = appContext ?: return emptyList()
         val treeUri = treeUri(path) ?: return emptyList()

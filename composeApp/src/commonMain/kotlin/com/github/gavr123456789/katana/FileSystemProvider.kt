@@ -8,6 +8,7 @@ expect class FileSystemProvider() {
     fun displayName(path: String): String
     fun displayPath(path: String): String
     fun listFiles(path: String): List<FileSystemItem>
+    fun isDirectoryEmpty(path: String): Boolean?
     fun deleteFile(path: String): Boolean
     fun renameFile(oldPath: String, newPath: String): Boolean
     fun copyFile(sourcePath: String, targetPath: String): Boolean

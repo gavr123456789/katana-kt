@@ -79,8 +79,12 @@ import com.github.gavr123456789.katana.utils.getFileName
 import com.github.gavr123456789.katana.utils.isLetterCodePoint
 import com.github.gavr123456789.katana.ui.UiDimensions
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 private data class DirectoryDisplayItem(
@@ -330,6 +334,46 @@ fun DirectoryColumn(
         }
     }
     val displayedItems = remember(displayedEntries) { displayedEntries.map { it.item } }
+    var emptyDirectories by remember(columnData.path) { mutableStateOf(emptySet<String>()) }
+    LaunchedEffect(columnData.path, columnData.items, isLoading) {
+        if (isLoading) {
+            emptyDirectories = emptySet()
+            return@LaunchedEffect
+        }
+        val directoryPaths = columnData.items.filter { it.isDirectory }.mapTo(mutableSetOf()) { it.path }
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.toSet() }
+            .map { visibleKeys -> visibleKeys.intersect(directoryPaths) }
+            .distinctUntilChanged()
+            .collectLatest { visiblePaths ->
+                emptyDirectories = emptyDirectories.intersect(visiblePaths)
+                if (visiblePaths.isEmpty()) return@collectLatest
+                withContext(Dispatchers.Default) {
+                    val changes = Channel<String>(Channel.UNLIMITED)
+                    val stopWatching = fileSystemProvider.watchDirectories(visiblePaths) { changes.trySend(it) }
+                    try {
+                        suspend fun update(paths: Set<String>) {
+                            paths.filterTo(mutableSetOf()) { path ->
+                                fileSystemProvider.isDirectoryEmpty(path) == true
+                            }.let { empty ->
+                                withContext(Dispatchers.Main) {
+                                    emptyDirectories = (emptyDirectories - paths) + empty
+                                }
+                            }
+                        }
+                        update(visiblePaths)
+                        for (changedPath in changes) {
+                            delay(80)
+                            val changedPaths = mutableSetOf(changedPath)
+                            while (true) changedPaths += changes.tryReceive().getOrNull() ?: break
+                            update(changedPaths.intersect(visiblePaths))
+                        }
+                    } finally {
+                        stopWatching()
+                        changes.close()
+                    }
+                }
+            }
+    }
     val shouldGroup = columnData.sortType == SortType.DATE || columnData.sortType == SortType.TYPE
     val groupingLayout = remember(displayedItems, columnData.sortType, collapsedGroupTitles) {
         directoryGroupingLayout(displayedItems, columnData.sortType, collapsedGroupTitles)
@@ -982,6 +1026,7 @@ fun DirectoryColumn(
                             ) {
                                 FileItemRow(
                                     fileItem = item,
+                                    isEmptyDirectory = item.path in emptyDirectories,
                                     isSelected = isSelected,
                                     isMultiSelected = isMultiSelected,
                                     isKeyboardFocused = hasKeyboardFocus && isKeyboardNavigationActive &&
@@ -1013,6 +1058,7 @@ fun DirectoryColumn(
 
                         FileItemRow(
                             fileItem = item,
+                            isEmptyDirectory = item.path in emptyDirectories,
                             isSelected = isSelected,
                             isMultiSelected = isMultiSelected,
                             isKeyboardFocused = hasKeyboardFocus && isKeyboardNavigationActive &&
@@ -1043,6 +1089,7 @@ fun DirectoryColumn(
 @Composable
 fun FileItemRow(
     fileItem: FileSystemItem,
+    isEmptyDirectory: Boolean = false,
     isSelected: Boolean,
     isMultiSelected: Boolean,
     isKeyboardFocused: Boolean,
@@ -1122,8 +1169,8 @@ fun FileItemRow(
         ) {
             // icon indicator
             Icon(
-                imageVector = getFileIcon(fileItem),
-                contentDescription = if (fileItem.isDirectory) "Folder" else "File",
+                imageVector = getFileIcon(fileItem, isEmptyDirectory),
+                contentDescription = if (isEmptyDirectory) "Empty folder" else if (fileItem.isDirectory) "Folder" else "File",
                 modifier = Modifier.padding(end = 8.dp).size(dimensions.iconSize),
                 tint = when {
                     isSelected -> MaterialTheme.colorScheme.onPrimaryContainer

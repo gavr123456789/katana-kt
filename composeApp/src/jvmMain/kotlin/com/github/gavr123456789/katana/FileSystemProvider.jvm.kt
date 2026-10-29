@@ -39,6 +39,12 @@ actual class FileSystemProvider {
     actual fun displayName(path: String): String = getFileName(path)
 
     actual fun displayPath(path: String): String = path
+
+    actual fun isDirectoryEmpty(path: String): Boolean? = runCatching {
+        Files.newDirectoryStream(Path.of(path)).use { entries ->
+            entries.none { !it.toFile().isHidden }
+        }
+    }.getOrNull()
     
     actual fun listFiles(path: String): List<FileSystemItem> {
         val entries = try {
