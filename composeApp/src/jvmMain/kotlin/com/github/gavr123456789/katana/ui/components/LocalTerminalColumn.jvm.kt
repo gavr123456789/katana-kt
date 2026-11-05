@@ -1,7 +1,9 @@
 package com.github.gavr123456789.katana.ui.components
 
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,19 +23,23 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
-import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.utf16CodePoint
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -53,6 +59,7 @@ import dev.befrvnk.composetty.TerminalKey
 import dev.befrvnk.composetty.TerminalKeyAction
 import dev.befrvnk.composetty.TerminalKeyEvent
 import dev.befrvnk.composetty.TerminalKeyModifier
+import dev.befrvnk.composetty.TerminalSession
 import dev.befrvnk.composetty.TerminalSnapshot
 import dev.befrvnk.composetty.TerminalTheme
 import dev.befrvnk.composetty.TerminalTextStyle
@@ -89,6 +96,7 @@ actual fun LocalTerminalColumn(
         CellSize(layout.size.width.toFloat(), layout.size.height.toFloat())
     }
     val clipboardManager = LocalClipboardManager.current
+    val focusRequester = remember { FocusRequester() }
     val session = remember(path) {
         runCatching { LocalPtyTerminalSessionFactory().create(path, theme) }.getOrNull()
     }
@@ -156,16 +164,39 @@ actual fun LocalTerminalColumn(
                     modifier = Modifier.weight(1f)
                 )
             } else {
-                GhosttyTerminal(
-                    session = session,
-                    theme = theme,
-                    textStyle = textStyle,
+                Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
+                        .focusRequester(focusRequester)
+                        .focusable()
                         .onPreviewKeyEvent { event -> handleTerminalKeyEvent(session, event) }
-                        .dragSelectTerminalText(session, cellSize, clipboardManager)
-                )
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    if (event.type == PointerEventType.Press) {
+                                        focusRequester.requestFocus()
+                                    }
+                                }
+                            }
+                        }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .focusProperties { canFocus = false }
+                    ) {
+                        GhosttyTerminal(
+                            session = session,
+                            theme = theme,
+                            textStyle = textStyle,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .dragSelectTerminalText(session, cellSize, clipboardManager)
+                        )
+                    }
+                }
             }
         }
     }
@@ -173,31 +204,94 @@ actual fun LocalTerminalColumn(
 
 private data class CellSize(val width: Float, val height: Float)
 
-private fun handleTerminalKeyEvent(session: dev.befrvnk.composetty.TerminalSession, event: KeyEvent): Boolean {
-    val terminalKey = event.toTerminalKey() ?: return false
+private fun Modifier.dragSelectTerminalText(
+    session: dev.befrvnk.composetty.TerminalSession,
+    cellSize: CellSize,
+    clipboardManager: ClipboardManager
+): Modifier = pointerInput(session, cellSize) {
+    var start: TerminalCellPosition? = null
+
+    detectDragGestures(
+        onDragStart = { position ->
+            val cell = position.toTerminalCell(session, cellSize)
+            start = cell
+            session.select(cell, cell)
+        },
+        onDrag = { change, _ ->
+            change.consume()
+            start?.let { startCell ->
+                val end = change.position.toTerminalCell(session, cellSize)
+                session.select(startCell, end)
+            }
+        },
+        onDragEnd = {
+            session.selectedText()?.let { selected ->
+                if (selected.isNotBlank()) clipboardManager.setText(AnnotatedString(selected))
+            }
+            start = null
+        },
+        onDragCancel = {
+            start = null
+        }
+    )
+}
+
+private fun Offset.toTerminalCell(
+    session: dev.befrvnk.composetty.TerminalSession,
+    cellSize: CellSize
+): TerminalCellPosition {
+    val snapshot: TerminalSnapshot = session.snapshot.value
+    return TerminalCellPosition(
+        column = (x / cellSize.width).toInt().coerceIn(0, snapshot.columns - 1),
+        row = (y / cellSize.height).toInt().coerceIn(0, snapshot.rows - 1)
+    )
+}
+
+
+private fun handleTerminalKeyEvent(
+    session: TerminalSession,
+    event: KeyEvent
+): Boolean {
+    val terminalEvent = event.toTerminalKeyEvent() ?: return false
     if (event.type != KeyEventType.KeyDown && event.type != KeyEventType.KeyUp) return false
 
-    if (event.type == KeyEventType.KeyUp) return true
-
-    val text = event.textCharacter()
-    if (!event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed && text != null) {
-        session.sendText(text)
-        return true
+    if (event.type == KeyEventType.KeyDown) {
+        session.sendKey(terminalEvent)
     }
-
-    session.sendKey(
-        TerminalKeyEvent(
-            key = terminalKey,
-            action = TerminalKeyAction.Press,
-            modifiers = event.terminalModifiers(),
-            unshiftedCodepoint = 0,
-            text = ""
-        )
-    )
     return true
 }
 
-private fun KeyEvent.toTerminalKey(): TerminalKey? = when (key) {
+private fun KeyEvent.toTerminalKeyEvent(): TerminalKeyEvent? {
+    val terminalKey = terminalKey(key) ?: return null
+    val action = when (type) {
+        KeyEventType.KeyDown -> TerminalKeyAction.Press
+        KeyEventType.KeyUp -> TerminalKeyAction.Release
+        else -> return null
+    }
+    val text = utf16CodePoint
+        .takeIf { codepoint -> codepoint in 0x20..0x10ffff && codepoint !in 0xd800..0xdfff }
+        ?.let(String.Companion::fromCodepoint)
+        .orEmpty()
+
+    return TerminalKeyEvent(
+        key = terminalKey,
+        action = action,
+        modifiers = terminalModifiers(),
+        unshiftedCodepoint = unshiftedCodepoint(key),
+        text = text
+    )
+}
+
+private fun String.Companion.fromCodepoint(codepoint: Int): String = String(Character.toChars(codepoint))
+
+private fun KeyEvent.terminalModifiers(): Set<TerminalKeyModifier> = buildSet {
+    if (isShiftPressed) add(TerminalKeyModifier.Shift)
+    if (isCtrlPressed) add(TerminalKeyModifier.Control)
+    if (isAltPressed) add(TerminalKeyModifier.Alt)
+    if (isMetaPressed) add(TerminalKeyModifier.Super)
+}
+
+private fun terminalKey(key: Key): TerminalKey? = when (key) {
     Key.A -> TerminalKey.A
     Key.B -> TerminalKey.B
     Key.C -> TerminalKey.C
@@ -275,60 +369,54 @@ private fun KeyEvent.toTerminalKey(): TerminalKey? = when (key) {
     else -> null
 }
 
-private fun KeyEvent.terminalModifiers(): Set<TerminalKeyModifier> = buildSet {
-    if (isShiftPressed) add(TerminalKeyModifier.Shift)
-    if (isCtrlPressed) add(TerminalKeyModifier.Control)
-    if (isAltPressed) add(TerminalKeyModifier.Alt)
-    if (isMetaPressed) add(TerminalKeyModifier.Super)
-}
-
-private fun KeyEvent.textCharacter(): String? {
-    val codepoint = utf16CodePoint
-    if (codepoint < 0x20 || codepoint == 0x7f) return null
-    if (codepoint in 0xd800..0xdfff) return null
-    if (codepoint > 0x10ffff) return null
-    return String(Character.toChars(codepoint))
-}
-
-private fun Modifier.dragSelectTerminalText(
-    session: dev.befrvnk.composetty.TerminalSession,
-    cellSize: CellSize,
-    clipboardManager: ClipboardManager
-): Modifier = pointerInput(session, cellSize) {
-    var start: TerminalCellPosition? = null
-
-    detectDragGestures(
-        onDragStart = { position ->
-            val cell = position.toTerminalCell(session, cellSize)
-            start = cell
-            session.select(cell, cell)
-        },
-        onDrag = { change, _ ->
-            change.consume()
-            start?.let { startCell ->
-                val end = change.position.toTerminalCell(session, cellSize)
-                session.select(startCell, end)
-            }
-        },
-        onDragEnd = {
-            session.selectedText()?.let { selected ->
-                if (selected.isNotBlank()) clipboardManager.setText(AnnotatedString(selected))
-            }
-            start = null
-        },
-        onDragCancel = {
-            start = null
-        }
-    )
-}
-
-private fun Offset.toTerminalCell(
-    session: dev.befrvnk.composetty.TerminalSession,
-    cellSize: CellSize
-): TerminalCellPosition {
-    val snapshot: TerminalSnapshot = session.snapshot.value
-    return TerminalCellPosition(
-        column = (x / cellSize.width).toInt().coerceIn(0, snapshot.columns - 1),
-        row = (y / cellSize.height).toInt().coerceIn(0, snapshot.rows - 1)
-    )
+private fun unshiftedCodepoint(key: Key): Int = when (key) {
+    Key.A -> 'a'.code
+    Key.B -> 'b'.code
+    Key.C -> 'c'.code
+    Key.D -> 'd'.code
+    Key.E -> 'e'.code
+    Key.F -> 'f'.code
+    Key.G -> 'g'.code
+    Key.H -> 'h'.code
+    Key.I -> 'i'.code
+    Key.J -> 'j'.code
+    Key.K -> 'k'.code
+    Key.L -> 'l'.code
+    Key.M -> 'm'.code
+    Key.N -> 'n'.code
+    Key.O -> 'o'.code
+    Key.P -> 'p'.code
+    Key.Q -> 'q'.code
+    Key.R -> 'r'.code
+    Key.S -> 's'.code
+    Key.T -> 't'.code
+    Key.U -> 'u'.code
+    Key.V -> 'v'.code
+    Key.W -> 'w'.code
+    Key.X -> 'x'.code
+    Key.Y -> 'y'.code
+    Key.Z -> 'z'.code
+    Key.Zero -> '0'.code
+    Key.One -> '1'.code
+    Key.Two -> '2'.code
+    Key.Three -> '3'.code
+    Key.Four -> '4'.code
+    Key.Five -> '5'.code
+    Key.Six -> '6'.code
+    Key.Seven -> '7'.code
+    Key.Eight -> '8'.code
+    Key.Nine -> '9'.code
+    Key.Spacebar -> ' '.code
+    Key.Grave -> '`'.code
+    Key.Minus -> '-'.code
+    Key.Equals -> '='.code
+    Key.LeftBracket -> '['.code
+    Key.RightBracket -> ']'.code
+    Key.Backslash -> '\\'.code
+    Key.Semicolon -> ';'.code
+    Key.Apostrophe -> '\''.code
+    Key.Comma -> ','.code
+    Key.Period -> '.'.code
+    Key.Slash -> '/'.code
+    else -> 0
 }
