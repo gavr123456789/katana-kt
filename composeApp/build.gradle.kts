@@ -64,13 +64,17 @@ kotlin {
             includeDirs(cinteropDirectory)
         }
 
+        iosTarget.compilations.getByName("main").cinterops.create("katanaSqlite") {
+            defFile(cinteropDirectory.resolve("katana_sqlite.def"))
+        }
+
         iosTarget.binaries.framework {
             baseName = "ComposeApp"
             isStatic = true
             linkerOpts(
                 "-L${archiveDirectory.get().asFile.absolutePath}",
                 "-lkatana_ogg_decoder",
-                "-ObjC", "-lz",
+                "-ObjC", "-lz", "-lsqlite3",
                 "-framework", "CoreFoundation",
                 "-framework", "CoreMedia",
                 "-framework", "CoreVideo",
@@ -106,6 +110,9 @@ kotlin {
             implementation(libs.androidx.lifecycle.viewmodelCompose)
             implementation(libs.androidx.lifecycle.runtimeCompose)
             implementation(libs.kotlinx.serialization.json)
+            implementation(libs.ktoml.core)
+            implementation(libs.snakeyaml.engine.kmp)
+            implementation(libs.ksoup)
 
             implementation(libs.material.icons.extended)
 
@@ -118,6 +125,7 @@ kotlin {
 
             // PDF preview
             implementation("io.github.yuroyami:kitepdf-pdf:0.12.0")
+            implementation("io.github.yuroyami:kitepdf-epub:0.12.0")
             implementation("io.github.yuroyami:kitepdf-compose-viewer:0.12.0")
 
         }
@@ -128,7 +136,25 @@ kotlin {
             implementation(compose.desktop.currentOs)
             implementation(libs.kotlinx.coroutinesSwing)
             implementation(libs.directory.watcher)
+
+            // sqlite file preview
+            implementation("org.xerial:sqlite-jdbc:3.49.1.0")
+
+            // ghostty backed terminal
+            implementation(libs.composetty)
         }
+    }
+}
+
+// force skiko to the version matching the compose plugin
+configurations.all {
+    resolutionStrategy {
+        force("org.jetbrains.skiko:skiko:0.144.6")
+        force("org.jetbrains.compose.ui:ui:1.12.1")
+        force("org.jetbrains.compose.ui:ui-desktop:1.12.1")
+        force("org.jetbrains.compose.ui:ui-graphics:1.12.1")
+        force("org.jetbrains.compose.ui:ui-text:1.12.1")
+        force("org.jetbrains.compose.foundation:foundation:1.12.1")
     }
 }
 
@@ -168,6 +194,8 @@ compose.desktop {
         mainClass = "com.github.gavr123456789.katana.MainKt"
 
         nativeDistributions {
+            // include modules needed by the sqlite driver
+            modules("java.sql", "java.naming")
             macOS {
                 infoPlist {
                     extraKeysRawXml = """

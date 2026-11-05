@@ -56,14 +56,20 @@ data class MediaProgress(
     val fb2PageIndex: Int? = null,
     val fb2CharacterOffset: Int? = null,
     val pdfPageIndex: Int? = null,
-    val pdfScrollOffsetPx: Int? = null
+    val pdfScrollOffsetPx: Int? = null,
+    val epubChapter: Int? = null,
+    val epubCharacterOffset: Int? = null,
+    val epubFragment: String? = null
 ) {
     fun merge(update: MediaProgress): MediaProgress = copy(
         audioPositionMs = update.audioPositionMs ?: audioPositionMs,
         fb2PageIndex = update.fb2PageIndex ?: fb2PageIndex,
         fb2CharacterOffset = update.fb2CharacterOffset ?: fb2CharacterOffset,
         pdfPageIndex = update.pdfPageIndex ?: pdfPageIndex,
-        pdfScrollOffsetPx = update.pdfScrollOffsetPx ?: pdfScrollOffsetPx
+        pdfScrollOffsetPx = update.pdfScrollOffsetPx ?: pdfScrollOffsetPx,
+        epubChapter = update.epubChapter ?: epubChapter,
+        epubCharacterOffset = update.epubCharacterOffset ?: epubCharacterOffset,
+        epubFragment = update.epubFragment ?: epubFragment
     )
 }
 

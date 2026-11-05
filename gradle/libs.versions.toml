@@ -16,9 +16,13 @@ junit = "4.13.2"
 kotlin = "2.4.0"
 kotlinx-coroutines = "1.11.0"
 kotlinx-serialization = "1.11.0"
+composetty = "0.1.0-alpha02"
 materialIconsExtended = "1.7.3"
 directoryWatcher = "0.19.1"
+ktoml = "0.7.1"
+snakeyamlEngineKmp = "3.1.1"
 kitePlayer = "0.3.0"
+ksoup = "0.2.6"
 
 [libraries]
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
@@ -37,7 +41,11 @@ androidx-lifecycle-runtimeCompose = { module = "org.jetbrains.androidx.lifecycle
 kotlinx-coroutinesSwing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "kotlinx-coroutines" }
 material-icons-extended = { module = "org.jetbrains.compose.material:material-icons-extended", version.ref = "materialIconsExtended" }
 directory-watcher = { module = "io.methvin:directory-watcher", version.ref = "directoryWatcher" }
+ktoml-core = { module = "com.akuleshov7:ktoml-core", version.ref = "ktoml" }
+snakeyaml-engine-kmp = { module = "it.krzeminski:snakeyaml-engine-kmp", version.ref = "snakeyamlEngineKmp" }
 kiteplayer-compose = { module = "io.github.yuroyami:kiteplayer-compose", version.ref = "kitePlayer" }
+ksoup = { module = "com.fleeksoft.ksoup:ksoup", version.ref = "ksoup" }
+composetty = { module = "dev.befrvnk.composetty:ghostty-compose", version.ref = "composetty" }
 
 [plugins]
 androidApplication = { id = "com.android.application", version.ref = "agp" }

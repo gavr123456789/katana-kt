@@ -1,0 +1,334 @@
+package com.github.gavr123456789.katana.ui.components
+
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.utf16CodePoint
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.ClipboardManager
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.github.gavr123456789.katana.ui.UiDimensions
+import com.github.gavr123456789.katana.utils.getFileName
+import dev.befrvnk.composetty.GhosttyTerminal
+import dev.befrvnk.composetty.LocalPtyTerminalSessionFactory
+import dev.befrvnk.composetty.TerminalRgb
+import dev.befrvnk.composetty.TerminalCellPosition
+import dev.befrvnk.composetty.TerminalKey
+import dev.befrvnk.composetty.TerminalKeyAction
+import dev.befrvnk.composetty.TerminalKeyEvent
+import dev.befrvnk.composetty.TerminalKeyModifier
+import dev.befrvnk.composetty.TerminalSnapshot
+import dev.befrvnk.composetty.TerminalTheme
+import dev.befrvnk.composetty.TerminalTextStyle
+
+@Composable
+actual fun LocalTerminalColumn(
+    path: String,
+    history: List<String>,
+    commandHistory: List<String>,
+    onStateChange: (List<String>, List<String>) -> Unit,
+    onClose: () -> Unit,
+    dimensions: UiDimensions,
+    shape: Shape,
+    modifier: Modifier
+) {
+    val theme = remember {
+        TerminalTheme(
+            foreground = TerminalRgb(230, 230, 230),
+            background = TerminalRgb(25, 25, 25),
+            cursor = TerminalRgb(230, 230, 230)
+        )
+    }
+    val textStyle = remember {
+        TerminalTextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+    }
+    val textMeasurer = rememberTextMeasurer()
+    val cellSize = remember(textStyle, textMeasurer) {
+        val layout = textMeasurer.measure(
+            text = "m",
+            style = TextStyle(fontFamily = textStyle.fontFamily, fontSize = textStyle.fontSize),
+            softWrap = false,
+            maxLines = 1
+        )
+        CellSize(layout.size.width.toFloat(), layout.size.height.toFloat())
+    }
+    val clipboardManager = LocalClipboardManager.current
+    val session = remember(path) {
+        runCatching { LocalPtyTerminalSessionFactory().create(path, theme) }.getOrNull()
+    }
+
+    DisposableEffect(session) {
+        onDispose {
+            session?.close()
+        }
+    }
+
+    Surface(
+        modifier = modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+        shape = shape
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            horizontal = dimensions.rowHorizontalPadding,
+                            vertical = dimensions.rowVerticalPadding
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Terminal: ${getFileName(path)}",
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleSmall.copy(fontSize = dimensions.headerTextSize)
+                    )
+
+                    WithTooltip("Close terminal") {
+                        IconButton(
+                            onClick = onClose,
+                            modifier = Modifier.size(dimensions.headerButtonSize)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Close Terminal",
+                                modifier = Modifier.size(dimensions.headerIconSize)
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            if (session == null) {
+                TerminalColumn(
+                    path = path,
+                    history = history,
+                    commandHistory = commandHistory,
+                    onStateChange = onStateChange,
+                    onClose = onClose,
+                    dimensions = dimensions,
+                    shape = shape,
+                    modifier = Modifier.weight(1f)
+                )
+            } else {
+                GhosttyTerminal(
+                    session = session,
+                    theme = theme,
+                    textStyle = textStyle,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .onPreviewKeyEvent { event -> handleTerminalKeyEvent(session, event) }
+                        .dragSelectTerminalText(session, cellSize, clipboardManager)
+                )
+            }
+        }
+    }
+}
+
+private data class CellSize(val width: Float, val height: Float)
+
+private fun handleTerminalKeyEvent(session: dev.befrvnk.composetty.TerminalSession, event: KeyEvent): Boolean {
+    val terminalKey = event.toTerminalKey() ?: return false
+    if (event.type != KeyEventType.KeyDown && event.type != KeyEventType.KeyUp) return false
+
+    if (event.type == KeyEventType.KeyUp) return true
+
+    val text = event.textCharacter()
+    if (!event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed && text != null) {
+        session.sendText(text)
+        return true
+    }
+
+    session.sendKey(
+        TerminalKeyEvent(
+            key = terminalKey,
+            action = TerminalKeyAction.Press,
+            modifiers = event.terminalModifiers(),
+            unshiftedCodepoint = 0,
+            text = ""
+        )
+    )
+    return true
+}
+
+private fun KeyEvent.toTerminalKey(): TerminalKey? = when (key) {
+    Key.A -> TerminalKey.A
+    Key.B -> TerminalKey.B
+    Key.C -> TerminalKey.C
+    Key.D -> TerminalKey.D
+    Key.E -> TerminalKey.E
+    Key.F -> TerminalKey.F
+    Key.G -> TerminalKey.G
+    Key.H -> TerminalKey.H
+    Key.I -> TerminalKey.I
+    Key.J -> TerminalKey.J
+    Key.K -> TerminalKey.K
+    Key.L -> TerminalKey.L
+    Key.M -> TerminalKey.M
+    Key.N -> TerminalKey.N
+    Key.O -> TerminalKey.O
+    Key.P -> TerminalKey.P
+    Key.Q -> TerminalKey.Q
+    Key.R -> TerminalKey.R
+    Key.S -> TerminalKey.S
+    Key.T -> TerminalKey.T
+    Key.U -> TerminalKey.U
+    Key.V -> TerminalKey.V
+    Key.W -> TerminalKey.W
+    Key.X -> TerminalKey.X
+    Key.Y -> TerminalKey.Y
+    Key.Z -> TerminalKey.Z
+    Key.Zero -> TerminalKey.Digit0
+    Key.One -> TerminalKey.Digit1
+    Key.Two -> TerminalKey.Digit2
+    Key.Three -> TerminalKey.Digit3
+    Key.Four -> TerminalKey.Digit4
+    Key.Five -> TerminalKey.Digit5
+    Key.Six -> TerminalKey.Digit6
+    Key.Seven -> TerminalKey.Digit7
+    Key.Eight -> TerminalKey.Digit8
+    Key.Nine -> TerminalKey.Digit9
+    Key.Grave -> TerminalKey.Backquote
+    Key.Minus -> TerminalKey.Minus
+    Key.Equals -> TerminalKey.Equal
+    Key.LeftBracket -> TerminalKey.BracketLeft
+    Key.RightBracket -> TerminalKey.BracketRight
+    Key.Backslash -> TerminalKey.Backslash
+    Key.Semicolon -> TerminalKey.Semicolon
+    Key.Apostrophe -> TerminalKey.Quote
+    Key.Comma -> TerminalKey.Comma
+    Key.Period -> TerminalKey.Period
+    Key.Slash -> TerminalKey.Slash
+    Key.Backspace -> TerminalKey.Backspace
+    Key.Enter -> TerminalKey.Enter
+    Key.Spacebar -> TerminalKey.Space
+    Key.Tab -> TerminalKey.Tab
+    Key.Delete -> TerminalKey.Delete
+    Key.MoveEnd -> TerminalKey.End
+    Key.MoveHome -> TerminalKey.Home
+    Key.Insert -> TerminalKey.Insert
+    Key.PageDown -> TerminalKey.PageDown
+    Key.PageUp -> TerminalKey.PageUp
+    Key.DirectionDown -> TerminalKey.ArrowDown
+    Key.DirectionLeft -> TerminalKey.ArrowLeft
+    Key.DirectionRight -> TerminalKey.ArrowRight
+    Key.DirectionUp -> TerminalKey.ArrowUp
+    Key.Escape -> TerminalKey.Escape
+    Key.F1 -> TerminalKey.F1
+    Key.F2 -> TerminalKey.F2
+    Key.F3 -> TerminalKey.F3
+    Key.F4 -> TerminalKey.F4
+    Key.F5 -> TerminalKey.F5
+    Key.F6 -> TerminalKey.F6
+    Key.F7 -> TerminalKey.F7
+    Key.F8 -> TerminalKey.F8
+    Key.F9 -> TerminalKey.F9
+    Key.F10 -> TerminalKey.F10
+    Key.F11 -> TerminalKey.F11
+    Key.F12 -> TerminalKey.F12
+    else -> null
+}
+
+private fun KeyEvent.terminalModifiers(): Set<TerminalKeyModifier> = buildSet {
+    if (isShiftPressed) add(TerminalKeyModifier.Shift)
+    if (isCtrlPressed) add(TerminalKeyModifier.Control)
+    if (isAltPressed) add(TerminalKeyModifier.Alt)
+    if (isMetaPressed) add(TerminalKeyModifier.Super)
+}
+
+private fun KeyEvent.textCharacter(): String? {
+    val codepoint = utf16CodePoint
+    if (codepoint < 0x20 || codepoint == 0x7f) return null
+    if (codepoint in 0xd800..0xdfff) return null
+    if (codepoint > 0x10ffff) return null
+    return String(Character.toChars(codepoint))
+}
+
+private fun Modifier.dragSelectTerminalText(
+    session: dev.befrvnk.composetty.TerminalSession,
+    cellSize: CellSize,
+    clipboardManager: ClipboardManager
+): Modifier = pointerInput(session, cellSize) {
+    var start: TerminalCellPosition? = null
+
+    detectDragGestures(
+        onDragStart = { position ->
+            val cell = position.toTerminalCell(session, cellSize)
+            start = cell
+            session.select(cell, cell)
+        },
+        onDrag = { change, _ ->
+            change.consume()
+            start?.let { startCell ->
+                val end = change.position.toTerminalCell(session, cellSize)
+                session.select(startCell, end)
+            }
+        },
+        onDragEnd = {
+            session.selectedText()?.let { selected ->
+                if (selected.isNotBlank()) clipboardManager.setText(AnnotatedString(selected))
+            }
+            start = null
+        },
+        onDragCancel = {
+            start = null
+        }
+    )
+}
+
+private fun Offset.toTerminalCell(
+    session: dev.befrvnk.composetty.TerminalSession,
+    cellSize: CellSize
+): TerminalCellPosition {
+    val snapshot: TerminalSnapshot = session.snapshot.value
+    return TerminalCellPosition(
+        column = (x / cellSize.width).toInt().coerceIn(0, snapshot.columns - 1),
+        row = (y / cellSize.height).toInt().coerceIn(0, snapshot.rows - 1)
+    )
+}

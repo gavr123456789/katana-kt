@@ -2727,7 +2727,7 @@ fun ColumnFinder(
                                         )
                                     }
                                     is ColumnType.Terminal -> {
-                                        TerminalColumn(
+                                        LocalTerminalColumn(
                                             path = column.path,
                                             history = column.history,
                                             commandHistory = column.commandHistory,
