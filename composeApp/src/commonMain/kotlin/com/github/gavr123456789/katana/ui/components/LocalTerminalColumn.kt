@@ -8,9 +8,8 @@ import com.github.gavr123456789.katana.ui.UiDimensions
 @Composable
 expect fun LocalTerminalColumn(
     path: String,
-    history: List<String>,
-    commandHistory: List<String>,
-    onStateChange: (List<String>, List<String>) -> Unit,
+    outputHistory: List<String>,
+    onStateChange: (List<String>) -> Unit,
     onClose: () -> Unit,
     dimensions: UiDimensions,
     shape: Shape,

@@ -5,6 +5,7 @@ import com.github.gavr123456789.katana.models.TerminalData
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
+
 class KatanaDatabase(
     private val fileSystemProvider: FileSystemProvider
 ) {
@@ -32,7 +33,8 @@ class KatanaDatabase(
 
     fun load(): AppState {
         val content = fileSystemProvider.readText(dbPath)
-        if (content.isBlank()) return AppState()
+        // a plain null value means the state was reset so start fresh
+        if (content.isBlank() || content.trim().startsWith("null")) return AppState()
         
         return try {
             json.decodeFromString<AppState>(content).also {
@@ -84,10 +86,10 @@ class KatanaDatabase(
         return load().sessions.maxByOrNull { it.lastActive }
     }
 
-    fun updateTerminalState(path: String, outputHistory: List<String>, commandHistory: List<String>) {
+    fun updateTerminalState(path: String, outputHistory: List<String>) {
         val currentState = load()
         val newTerminalStates = currentState.terminalStates.toMutableMap()
-        newTerminalStates[path] = TerminalData(outputHistory, commandHistory)
+        newTerminalStates[path] = TerminalData(outputHistory)
         save(currentState.copy(terminalStates = newTerminalStates))
     }
 

@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -434,9 +435,19 @@ private fun EntryPane(
         if (isKeyboardTarget) focusRequester.requestFocus()
     }
 
+    val keyboardScope = rememberCoroutineScope()
+
     androidx.compose.runtime.LaunchedEffect(activeEntryId, visibleEntries) {
         val index = visibleEntries.indexOfFirst { it.id == activeEntryId }
-        if (index >= 0) listState.animateScrollToItem(index)
+        if (index >= 0) {
+            keyboardScope.keepKeyboardItemVisible(
+                listState = listState,
+                targetIndex = index,
+                sourceIndex = (index - 1).takeIf { it >= 0 },
+                direction = 1,
+                canCountItem = { true }
+            )
+        }
     }
 
     LazyColumn(

@@ -610,16 +610,21 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
         val hasConflict = exists(destination)
         if (hasConflict && !replaceExisting) return TransferOutcome("Destination already exists: $destination")
 
-        val backup = if (hasConflict) uniqueSibling(destination, ".katana-backup") else null
-        if (backup != null && !renamePath(destination, backup)) {
-            return TransferOutcome("Could not safely stage the existing destination: $destination")
-        }
         val staging = uniqueSibling(destination, ".katana-stage")
         if (!copyNode(source, staging)) {
             val warnings = mutableListOf<String>()
             if (!deletePath(staging)) warnings += "Could not remove incomplete staged data at $staging"
-            backup?.let { warnings += rollbackBackup(it, destination) }
             return TransferOutcome("Could not safely copy source to destination: $source", warnings)
+        }
+
+        val backup = if (hasConflict) uniqueSibling(destination, ".katana-backup") else null
+        if (backup != null && !renamePath(destination, backup)) {
+            val warnings = if (!deletePath(staging)) {
+                listOf("Could not remove staged data at $staging")
+            } else {
+                emptyList()
+            }
+            return TransferOutcome("Could not safely stage the existing destination: $destination", warnings)
         }
         if (!renamePath(staging, destination)) {
             val warnings = mutableListOf<String>()
@@ -648,7 +653,7 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
             val children = if (isSafPath(source)) {
                 AndroidSafFiles.listChildren(source).map { AndroidSafFiles.childPath(source, it.name) }
             } else {
-                File(source).listFiles().orEmpty().map(File::getAbsolutePath)
+                File(source).listFiles()?.map(File::getAbsolutePath) ?: return false
             }
             return children.all { child -> copyNode(child, joinPath(destination, fileName(child))) }
         }

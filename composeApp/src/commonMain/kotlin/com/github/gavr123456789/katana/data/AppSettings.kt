@@ -8,5 +8,6 @@ data class AppSettings(
     val favoritePaths: List<String> = emptyList(),
     val favoritesCollapsed: Boolean = false,
     val collapsedDirectoryGroups: Map<String, Map<String, List<String>>> = emptyMap(),
-    val directorySortPreferences: Map<String, DirectorySortPreference> = emptyMap()
+    val directorySortPreferences: Map<String, DirectorySortPreference> = emptyMap(),
+    val theme: String = "katana_orange"
 )

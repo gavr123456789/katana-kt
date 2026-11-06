@@ -6,6 +6,8 @@ import org.junit.Test
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Comparator
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -46,6 +48,7 @@ class FileOperationServiceJvmTest {
         val result = service.execute(plan)
         assertEquals(1, result.successful)
         assertEquals("first", Files.readString(destinationDirectory.resolve("note.txt")))
+        assertNoTemporaryArtifacts(sourceDirectory, destinationDirectory)
     }
 
     @Test
@@ -72,6 +75,32 @@ class FileOperationServiceJvmTest {
         val replaceResult = service.execute(askPlan.copy(conflictPolicy = ConflictPolicy.REPLACE))
         assertEquals(1, replaceResult.successful)
         assertEquals("new", Files.readString(destination))
+        assertNoTemporaryArtifacts(sourceDirectory, destinationDirectory)
+    }
+
+    @Test
+    fun replacingConflictingDirectoryPublishesAllSourceFiles() {
+        val sourceDirectory = Files.createDirectory(root.resolve("source"))
+        val destinationDirectory = Files.createDirectory(root.resolve("destination"))
+        val source = Files.createDirectory(sourceDirectory.resolve("folder"))
+        Files.writeString(source.resolve("new.txt"), "new")
+        val destination = Files.createDirectory(destinationDirectory.resolve("folder"))
+        Files.writeString(destination.resolve("old.txt"), "old")
+
+        val plan = service.plan(
+            FileOperation.MOVE,
+            listOf(source.toString()),
+            destinationDirectory.toString(),
+            ConflictPolicy.REPLACE
+        )
+
+        val result = service.execute(plan)
+
+        assertEquals(1, result.successful)
+        assertFalse(Files.exists(source))
+        assertEquals("new", Files.readString(destination.resolve("new.txt")))
+        assertFalse(Files.exists(destination.resolve("old.txt")))
+        assertNoTemporaryArtifacts(sourceDirectory, destinationDirectory)
     }
 
     @Test
@@ -117,7 +146,7 @@ class FileOperationServiceJvmTest {
         assertEquals(2, result.successful)
         assertEquals("B", Files.readString(first))
         assertEquals("A", Files.readString(second))
-        assertTrue(Files.list(directory).use { entries -> entries.noneMatch { it.fileName.toString().startsWith(".katana-") } })
+        assertNoTemporaryArtifacts(directory)
     }
 
     @Test
@@ -174,6 +203,7 @@ class FileOperationServiceJvmTest {
         assertTrue(Files.isDirectory(directory.resolve("folder")))
         assertEquals(1, service.createFile(directory.toString(), "../escape").failed)
         assertEquals(1, service.createFile(directory.toString(), "notes.md").failed)
+        assertNoTemporaryArtifacts(directory)
     }
 
     @Test
@@ -185,5 +215,56 @@ class FileOperationServiceJvmTest {
 
         assertEquals("После ✓", Files.readString(target))
         assertTrue(Files.list(root).use { entries -> entries.noneMatch { it.fileName.toString().startsWith(".katana-write") } })
+    }
+
+
+    @Test
+    fun extractingSingleTopLevelItemDoesNotWrapItInArchiveFolder() {
+        val directory = Files.createDirectory(root.resolve("extract"))
+
+        val singleFile = directory.resolve("single.zip")
+        ZipOutputStream(Files.newOutputStream(singleFile)).use { zip ->
+            zip.putNextEntry(ZipEntry("note.txt"))
+            zip.write("single".toByteArray())
+            zip.closeEntry()
+        }
+        assertEquals(1, service.extractArchives(listOf(singleFile.toString())).successful)
+        assertEquals("single", Files.readString(directory.resolve("note.txt")))
+        assertFalse(Files.exists(directory.resolve("single")))
+
+        val singleFolder = directory.resolve("folder.zip")
+        ZipOutputStream(Files.newOutputStream(singleFolder)).use { zip ->
+            val entry = ZipEntry("bundle/inner.txt")
+            zip.putNextEntry(entry)
+            zip.write("inner".toByteArray())
+            zip.closeEntry()
+        }
+        assertEquals(1, service.extractArchives(listOf(singleFolder.toString())).successful)
+        assertEquals("inner", Files.readString(directory.resolve("bundle").resolve("inner.txt")))
+        assertFalse(Files.exists(directory.resolve("folder")))
+
+        val manyItems = directory.resolve("many.zip")
+        ZipOutputStream(Files.newOutputStream(manyItems)).use { zip ->
+            zip.putNextEntry(ZipEntry("first.txt"))
+            zip.write("first".toByteArray())
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("second.txt"))
+            zip.write("second".toByteArray())
+            zip.closeEntry()
+        }
+        assertEquals(1, service.extractArchives(listOf(manyItems.toString())).successful)
+        assertEquals("first", Files.readString(directory.resolve("many").resolve("first.txt")))
+        assertEquals("second", Files.readString(directory.resolve("many").resolve("second.txt")))
+        assertNoTemporaryArtifacts(directory)
+    }
+
+    private fun assertNoTemporaryArtifacts(vararg directories: Path) {
+        directories.forEach { directory ->
+            Files.walk(directory).use { paths ->
+                assertTrue(paths.noneMatch { path ->
+                    path != directory && path.fileName.toString().startsWith(".katana-")
+                })
+            }
+        }
     }
 }

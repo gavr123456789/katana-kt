@@ -3,7 +3,9 @@ package com.github.gavr123456789.katana.models
 import com.github.gavr123456789.katana.utils.isAudioFile
 import com.github.gavr123456789.katana.utils.isVideoFile
 import com.github.gavr123456789.katana.utils.isImageFile
+import com.github.gavr123456789.katana.utils.isEpubFile
 import com.github.gavr123456789.katana.utils.isPdfFile
+import com.github.gavr123456789.katana.utils.isSqliteFile
 import com.github.gavr123456789.katana.utils.isTextFile
 import com.github.gavr123456789.katana.utils.sortItems
 
@@ -31,19 +33,21 @@ fun openTerminalNavigationTransition(
     val location = navigationTreeColumnLocation(state, sourceIdentity) ?: return null
     val tree = state.navigationTrees.getOrNull(location.treeIndex) ?: return null
     val directory = tree.columns.getOrNull(location.columnIndex) as? ColumnType.Directory ?: return null
-    val terminalData = state.terminalStates[directory.path]
-        ?: TerminalData(listOf("Terminal opened at ${directory.path}"), emptyList())
-    val terminal = ColumnType.Terminal(
-        path = directory.path,
-        history = terminalData.outputHistory,
-        commandHistory = terminalData.commandHistory
-    )
+    val terminalData = state.terminalStates[directory.path] ?: TerminalData()
+    val outputHistory = terminalData.outputHistory
+        .filterNot { it == "Terminal opened at ${directory.path}" }
+    val terminal = ColumnType.Terminal(path = directory.path)
     val selectedIndex = tree.selectedIndices.getOrElse(location.columnIndex) { -1 }
     val nextState = replaceNavigationTreeFromColumn(
         state = state,
         identity = sourceIdentity,
         replacementColumns = listOf(directory, terminal),
-        replacementSelectedIndices = listOf(selectedIndex, -1)
+        replacementSelectedIndices = listOf(selectedIndex, -1),
+        terminalStates = if (outputHistory.isEmpty()) {
+            state.terminalStates - directory.path
+        } else {
+            state.terminalStates + (directory.path to TerminalData(outputHistory))
+        }
     ) ?: return null
     val terminalIdentity = navigationColumnIdentityForKey(
         nextState,
@@ -57,21 +61,14 @@ fun openTerminalNavigationTransition(
 fun updateTerminalNavigationTransition(
     state: FinderState,
     terminalIdentity: NavigationColumnIdentity,
-    outputHistory: List<String>,
-    commandHistory: List<String>
+    outputHistory: List<String>
 ): FinderState? {
     val location = navigationTreeColumnLocation(state, terminalIdentity) ?: return null
     val tree = state.navigationTrees.getOrNull(location.treeIndex) ?: return null
     val terminal = tree.columns.getOrNull(location.columnIndex) as? ColumnType.Terminal ?: return null
-    val updatedTerminal = terminal.copy(
-        history = outputHistory,
-        commandHistory = commandHistory
-    )
-    val replacementColumns = tree.columns.drop(location.columnIndex).toMutableList().apply {
-        this[0] = updatedTerminal
-    }
+    val replacementColumns = tree.columns.drop(location.columnIndex)
     val terminalStates = state.terminalStates +
-        (terminal.path to TerminalData(outputHistory, commandHistory))
+        (terminal.path to TerminalData(outputHistory))
     return replaceNavigationTreeFromColumn(
         state = state,
         identity = terminalIdentity,
@@ -115,8 +112,20 @@ fun openNavigationItemTransition(
             replacementColumns += ColumnType.VideoPreview(item.path, item.name)
             replacementIndices += -1
         }
+        isEpubFile(item) -> {
+            replacementColumns += ColumnType.EpubPreview(item.path, item.name)
+            replacementIndices += -1
+        }
         isPdfFile(item) -> {
             replacementColumns += ColumnType.PdfPreview(item.path, item.name)
+            replacementIndices += -1
+        }
+        isSqliteFile(item) -> {
+            replacementColumns += ColumnType.SqlitePreview(item.path, item.name)
+            replacementIndices += -1
+        }
+        isStructuredTreeFile(item.path) -> {
+            replacementColumns += requireNotNull(structuredPreviewColumnForFile(item.path, item.name))
             replacementIndices += -1
         }
         isTextFile(item) -> {
@@ -143,7 +152,7 @@ fun openNavigationItemTransition(
         sourceDirectoryPath = currentColumn.data.path,
         shouldFocusOpenedDirectory = fromKeyboard && item.isDirectory,
         shouldFocusOpenedPreview = fromKeyboard &&
-            (isImageFile(item) || isAudioFile(item) || isVideoFile(item) || isPdfFile(item)),
+            (isImageFile(item) || isAudioFile(item) || isVideoFile(item) || isPdfFile(item) || isEpubFile(item) || isSqliteFile(item) || isStructuredTreeFile(item.path)),
         openedColumnIdentity = openedColumnIdentity
     )
 }
@@ -207,6 +216,8 @@ fun sortDirectoryNavigationTransition(
                 isAudioFile(item) -> ColumnType.AudioPreview(item.path, item.name)
                 isVideoFile(item) -> ColumnType.VideoPreview(item.path, item.name)
                 isPdfFile(item) -> ColumnType.PdfPreview(item.path, item.name)
+                isEpubFile(item) -> ColumnType.EpubPreview(item.path, item.name)
+                isSqliteFile(item) -> ColumnType.SqlitePreview(item.path, item.name)
                 isTextFile(item) -> ColumnType.TextEditor(item.path, item.name)
                 else -> null
             }
@@ -225,4 +236,46 @@ fun sortDirectoryNavigationTransition(
     ) ?: return null
 
     return SortDirectoryNavigationTransition(nextState, currentData.path, sortType, newOrder)
+}
+
+/** state changes caused by opening a structured tree node as another navigation column */
+data class OpenStructuredNavigationTransition(
+    val state: FinderState,
+    val item: FileSystemItem,
+    val shouldFocusOpenedColumn: Boolean,
+    val openedColumnIdentity: NavigationColumnIdentity?
+)
+
+/** extends a structured preview tree with one child container and truncates old dependents */
+fun openStructuredItemTransition(
+    state: FinderState,
+    sourceIdentity: NavigationColumnIdentity,
+    itemPath: String,
+    fromKeyboard: Boolean,
+    readText: (String) -> String
+): OpenStructuredNavigationTransition? {
+    val location = navigationTreeColumnLocation(state, sourceIdentity) ?: return null
+    val tree = state.navigationTrees.getOrNull(location.treeIndex) ?: return null
+    val currentColumn = tree.columns.getOrNull(location.columnIndex) as? ColumnType.StructuredPreview ?: return null
+    val item = loadStructuredTreeColumn(currentColumn.path, readText).items.firstOrNull { it.path == itemPath } ?: return null
+    if (!item.isDirectory) return null
+
+    val openedColumn = ColumnType.StructuredPreview(currentColumn.format, item.path, item.name)
+    val nextState = replaceNavigationTreeFromColumn(
+        state = state,
+        identity = sourceIdentity,
+        replacementColumns = listOf(currentColumn, openedColumn),
+        replacementSelectedIndices = listOf(-1, -1)
+    ) ?: return null
+    val openedColumnIdentity = navigationColumnIdentityForKey(
+        nextState,
+        sourceIdentity.treeId,
+        columnStableKey(openedColumn)
+    )
+    return OpenStructuredNavigationTransition(
+        state = nextState,
+        item = item,
+        shouldFocusOpenedColumn = fromKeyboard,
+        openedColumnIdentity = openedColumnIdentity
+    )
 }

@@ -1,0 +1,383 @@
+package com.github.gavr123456789.katana
+
+import com.github.gavr123456789.katana.models.ColumnType
+import com.github.gavr123456789.katana.models.FinderState
+import com.github.gavr123456789.katana.rebuildAffectedNavigationTrees
+import com.github.gavr123456789.katana.models.KeyboardStructuredPreviewTarget
+import com.github.gavr123456789.katana.models.finderColumnPresentations
+import com.github.gavr123456789.katana.models.isStructuredTreeFile
+import com.github.gavr123456789.katana.models.navigationColumnIdentityForColumn
+import com.github.gavr123456789.katana.models.isStructuredTreePath
+import com.github.gavr123456789.katana.models.loadStructuredTreeColumn
+import com.github.gavr123456789.katana.models.structuredPreviewTitle
+import com.github.gavr123456789.katana.models.structuredTreePath
+import com.github.gavr123456789.katana.models.structuredRootPath
+import com.github.gavr123456789.katana.models.structuredTreeLocation
+import com.github.gavr123456789.katana.utils.getParentPath
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class StructuredTreeJvmTest {
+    @Test
+    fun loadsObjectArrayAndScalarNodes() {
+        val file = Files.createTempFile("katana-json", ".json").toAbsolutePath().toString()
+        val provider = FileSystemProvider()
+        provider.writeText(file, """{"a":{"b":[1,2]},"c":3}""")
+        val root = loadStructuredTreeColumn(structuredRootPath("json", file), provider::readText)
+
+        assertTrue(isStructuredTreeFile(file))
+        assertTrue(isStructuredTreePath(structuredRootPath("json", file)))
+        assertEquals(listOf("a/", "c"), root.items.map { it.name })
+        assertTrue(root.items.first().isDirectory)
+
+        val nested = loadStructuredTreeColumn(root.items.first().path, provider::readText)
+        assertEquals(listOf("b/"), nested.items.map { it.name })
+
+        val array = loadStructuredTreeColumn(nested.items.first().path, provider::readText)
+        assertEquals(listOf("1", "2"), array.items.map { it.name })
+        assertEquals(3, structuredTreeLocation(array.items.first().path)?.pointer?.split('/')?.size)
+        assertEquals("1", structuredPreviewTitle(array.items.first().path, provider::readText))
+    }
+
+    @Test
+    fun labelsArrayObjectsByMeaningfulValue() {
+        val file = Files.createTempFile("katana-json-labels", ".json").toAbsolutePath().toString()
+        val provider = FileSystemProvider()
+        provider.writeText(file, """{"items":[{"id":1,"title":"first"},{"id":2,"title":"second"}]}""")
+        val root = loadStructuredTreeColumn(structuredRootPath("json", file), provider::readText)
+        val array = loadStructuredTreeColumn(root.items.first().path, provider::readText)
+
+        assertEquals(listOf("first", "second"), array.items.map { it.name })
+        assertEquals("first", structuredPreviewTitle(array.items.first().path, provider::readText))
+    }
+
+    @Test
+    fun loadsTomlTablesArraysAndArrayItems() {
+        val file = Files.createTempFile("katana-toml", ".toml").toAbsolutePath().toString()
+        val provider = FileSystemProvider()
+        provider.writeText(
+            file,
+            """
+            name = "katana"
+            version = 1
+
+            [database]
+            url = "localhost"
+
+            [server]
+            ports = [8000, 8001]
+
+            [[items]]
+            id = 1
+            title = "first"
+
+            [[items]]
+            id = 2
+            title = "second"
+            """.trimIndent()
+        )
+
+        val root = loadStructuredTreeColumn(structuredRootPath("toml", file), provider::readText)
+        assertTrue(isStructuredTreeFile(file))
+        val items = root.items.first { it.name == "items/" }
+        assertTrue(items.isDirectory)
+
+        val array = loadStructuredTreeColumn(items.path, provider::readText)
+        assertEquals(listOf("first", "second"), array.items.map { it.name })
+
+        val database = root.items.first { it.name == "database/" }
+        val table = loadStructuredTreeColumn(database.path, provider::readText)
+        assertEquals(listOf("url"), table.items.map { it.name })
+
+        assertEquals("first", structuredPreviewTitle(array.items.first().path, provider::readText))
+    }
+
+    @Test
+    fun loadsYamlMapsListsAndListItems() {
+        val file = Files.createTempFile("katana-yaml", ".yaml").toAbsolutePath().toString()
+        val provider = FileSystemProvider()
+        provider.writeText(
+            file,
+            """
+            name: katana
+            version: 1
+
+            database:
+              url: localhost
+
+            server:
+              ports: [8000, 8001]
+
+            items:
+              - id: 1
+                title: first
+              - id: 2
+                title: second
+            """.trimIndent()
+        )
+
+        val root = loadStructuredTreeColumn(structuredRootPath("yaml", file), provider::readText)
+        assertTrue(isStructuredTreeFile(file))
+        val items = root.items.first { it.name == "items/" }
+        assertTrue(items.isDirectory)
+
+        val array = loadStructuredTreeColumn(items.path, provider::readText)
+        assertEquals(listOf("first", "second"), array.items.map { it.name })
+
+        val database = root.items.first { it.name == "database/" }
+        val map = loadStructuredTreeColumn(database.path, provider::readText)
+        assertEquals(listOf("url"), map.items.map { it.name })
+
+        assertEquals("first", structuredPreviewTitle(array.items.first().path, provider::readText))
+    }
+
+    @Test
+    fun injectsTemporaryPreviewColumnForStructuredNode() {
+        val sourcePath = "/tmp/example.json"
+        val rootPath = structuredRootPath("json", sourcePath)
+        val childPath = structuredTreePath("json", sourcePath, "items/0")
+        val state = FinderState(
+            columns = listOf(ColumnType.StructuredPreview("json", rootPath, "example.json")),
+            selectedIndices = listOf(-1)
+        )
+        val identity = requireNotNull(navigationColumnIdentityForColumn(state, 0))
+        val target = KeyboardStructuredPreviewTarget(
+            format = "json",
+            itemPath = childPath,
+            itemTitle = "first",
+            sourceColumnIdentity = identity
+        )
+
+        val presentations = finderColumnPresentations(
+            state = state,
+            folderPreview = null,
+            filePreview = null,
+            folderPreviewContent = null,
+            structuredPreview = target
+        )
+
+        assertEquals(2, presentations.size)
+        assertTrue(presentations.last().isStructuredPreview)
+        assertEquals("first", (presentations.last().column as ColumnType.StructuredPreview).fileName)
+    }
+    @Test
+    fun loadsXmlElementsAttributesTextAndRepeats() {
+        val file = Files.createTempFile("katana-xml", ".xml").toAbsolutePath().toString()
+        val provider = FileSystemProvider()
+        provider.writeText(
+            file,
+            """
+            <?xml version="1.0" encoding="utf-8"?>
+            <!-- preview data -->
+            <library name="katana">
+              <section id="fiction" title="Fiction">
+                <book id="1" title="first">
+                  <author name="iris" />
+                  <summary>A short story</summary>
+                </book>
+                <book id="2" title="second">
+                  <author name="nils" />
+                  <summary>A long river</summary>
+                </book>
+              </section>
+              <settings theme="warm" />
+            </library>
+            """.trimIndent()
+        )
+
+        val root = loadStructuredTreeColumn(structuredRootPath("xml", file), provider::readText)
+        assertTrue(isStructuredTreeFile(file))
+        assertEquals(listOf("library/"), root.items.map { it.name })
+        assertTrue(root.items.first().isDirectory)
+
+        val libraryList = loadStructuredTreeColumn(root.items.first().path, provider::readText)
+        assertEquals(listOf("katana"), libraryList.items.map { it.name })
+
+        val library = loadStructuredTreeColumn(libraryList.items.first().path, provider::readText)
+        assertEquals(listOf("section/", "settings/"), library.items.filter { it.isDirectory }.map { it.name })
+
+        val section = loadStructuredTreeColumn(library.items.first { it.name == "section/" }.path, provider::readText)
+        assertEquals(listOf("fiction"), section.items.map { it.name })
+
+        val element = loadStructuredTreeColumn(section.items.first().path, provider::readText)
+        assertTrue(element.items.any { it.name == "id fiction" })
+        assertTrue(element.items.any { it.name == "title Fiction" })
+
+        val books = element.items.first { it.name == "book/" }
+        val bookList = loadStructuredTreeColumn(books.path, provider::readText)
+        assertEquals(listOf("1", "2"), bookList.items.map { it.name })
+
+        val book = loadStructuredTreeColumn(bookList.items.first().path, provider::readText)
+        assertTrue(book.items.any { it.name == "author/" })
+        assertTrue(book.items.any { it.name == "summary/" })
+
+        val summaryGroup = loadStructuredTreeColumn(book.items.first { it.path.endsWith("/summary") }.path, provider::readText)
+        val summary = loadStructuredTreeColumn(summaryGroup.items.first().path, provider::readText)
+        assertTrue(summary.items.any { it.name == "#text" })
+        assertEquals("1", structuredPreviewTitle(bookList.items.first().path, provider::readText))
+    }
+
+    @Test
+    fun reportsInvalidXml() {
+        val file = Files.createTempFile("katana-bad-xml", ".xml").toAbsolutePath().toString()
+        val provider = FileSystemProvider()
+        provider.writeText(file, "<library><book></library>")
+        provider.deleteFile(file)
+        assertFailsWith<IllegalStateException> {
+            loadStructuredTreeColumn(structuredRootPath("xml", file), provider::readText)
+        }
+    }
+
+    @Test
+    fun loadsHtmlElementsAttributesTextAndRepeats() {
+        val file = Files.createTempFile("katana-html", ".html").toAbsolutePath().toString()
+        val provider = FileSystemProvider()
+        provider.writeText(
+            file,
+            """
+            <!doctype html>
+            <html lang="en">
+              <head>
+                <title>Katana</title>
+              </head>
+              <body class="preview">
+                <div class="cards">
+                  <section id="first" class="article">
+                    <a href="/one" title="first link">go one</a>
+                    <a href="/two" title="second link">go two</a>
+                    <p>hello</p>
+                  </section>
+                  <section id="second" class="article">
+                    <a href="/two" title="second link">go two</a>
+                    <p>world</p>
+                  </section>
+                </div>
+              </body>
+            </html>
+            """.trimIndent()
+        )
+
+        val root = loadStructuredTreeColumn(structuredRootPath("html", file), provider::readText)
+        assertTrue(isStructuredTreeFile(file))
+        assertEquals(listOf("html/"), root.items.map { it.name })
+
+        val htmlList = loadStructuredTreeColumn(root.items.first().path, provider::readText)
+        assertEquals(listOf("html 1"), htmlList.items.map { it.name })
+
+        val html = loadStructuredTreeColumn(htmlList.items.first().path, provider::readText)
+        assertEquals(listOf("body.preview/", "head/", "lang en"), html.items.map { it.name })
+
+        val bodyList = loadStructuredTreeColumn(html.items.first { it.name == "body.preview/" }.path, provider::readText)
+        assertEquals(listOf("body 1"), bodyList.items.map { it.name })
+
+        val body = loadStructuredTreeColumn(bodyList.items.first().path, provider::readText)
+        assertTrue(body.items.any { it.name == "class preview" })
+
+        val divGroup = body.items.first { it.name == "div.cards/" }
+        val divList = loadStructuredTreeColumn(divGroup.path, provider::readText)
+        assertEquals(listOf("div 1"), divList.items.map { it.name })
+
+        val div = loadStructuredTreeColumn(divList.items.first().path, provider::readText)
+        val sectionGroup = div.items.first { it.name == "section#first/" }
+        val sectionList = loadStructuredTreeColumn(sectionGroup.path, provider::readText)
+        assertEquals(listOf("first", "second"), sectionList.items.map { it.name })
+
+        val section = loadStructuredTreeColumn(sectionList.items.first().path, provider::readText)
+        assertTrue(section.items.any { it.name == "a/" })
+        assertTrue(section.items.any { it.name == "p/" })
+        assertTrue(section.items.any { it.name == "id first" })
+        assertTrue(section.items.any { it.name == "class article" })
+
+        val directoryItems = section.items.filter { it.isDirectory }
+        assertEquals(2, directoryItems.size, directoryItems.joinToString { it.name + "|" + it.path })
+        val linkGroup = directoryItems.first()
+        val links = loadStructuredTreeColumn(linkGroup.path, provider::readText)
+        assertEquals(listOf("first link", "second link"), links.items.map { it.name })
+
+        val linkElement = loadStructuredTreeColumn(links.items.first().path, provider::readText)
+        assertTrue(linkElement.items.any { it.name == "#text" })
+        assertEquals("first", structuredPreviewTitle(sectionList.items.first().path, provider::readText))
+    }
+
+    @Test
+    fun injectsTemporaryPreviewColumnForXmlOrHtmlNode() {
+        val sourcePath = "/tmp/example.xml"
+        val rootPath = structuredRootPath("xml", sourcePath)
+        val childPath = structuredTreePath("xml", sourcePath, "section/0")
+        val state = FinderState(
+            columns = listOf(ColumnType.StructuredPreview("xml", rootPath, "example.xml")),
+            selectedIndices = listOf(-1)
+        )
+        val identity = requireNotNull(navigationColumnIdentityForColumn(state, 0))
+        val target = KeyboardStructuredPreviewTarget(
+            format = "xml",
+            itemPath = childPath,
+            itemTitle = "fiction",
+            sourceColumnIdentity = identity
+        )
+
+        val presentations = finderColumnPresentations(
+            state = state,
+            folderPreview = null,
+            filePreview = null,
+            folderPreviewContent = null,
+            structuredPreview = target
+        )
+
+        assertEquals(2, presentations.size)
+        assertTrue(presentations.last().isStructuredPreview)
+        assertEquals("fiction", (presentations.last().column as ColumnType.StructuredPreview).fileName)
+
+        val htmlPath = structuredTreePath("html", "/tmp/example.html", "html")
+        val htmlState = FinderState(
+            columns = listOf(
+                ColumnType.StructuredPreview(
+                    "html",
+                    structuredRootPath("html", "/tmp/example.html"),
+                    "example.html"
+                )
+            ),
+            selectedIndices = listOf(-1)
+        )
+        val htmlIdentity = requireNotNull(navigationColumnIdentityForColumn(htmlState, 0))
+        val htmlTarget = KeyboardStructuredPreviewTarget(
+            format = "html",
+            itemPath = htmlPath,
+            itemTitle = "html",
+            sourceColumnIdentity = htmlIdentity
+        )
+        val htmlPresentations = finderColumnPresentations(
+            state = htmlState,
+            folderPreview = null,
+            filePreview = null,
+            folderPreviewContent = null,
+            structuredPreview = htmlTarget
+        )
+        assertEquals(2, htmlPresentations.size)
+        assertTrue(htmlPresentations.last().isStructuredPreview)
+    }
+
+    @Test
+    fun removesStructuredPreviewAfterSourceDeletion() {
+        val file = Files.createTempFile("katana-delete-xml", ".xml").toAbsolutePath().toString()
+        val rootPath = structuredRootPath("xml", file)
+        val state = FinderState(
+            columns = listOf(ColumnType.StructuredPreview("xml", rootPath, "example.xml")),
+            selectedIndices = listOf(-1)
+        )
+
+                val rebuilt = rebuildAffectedNavigationTrees(
+            state = state,
+            affectedDirectories = setOf(getParentPath(file)),
+            directorySortPreferences = emptyMap(),
+            isDirectory = { false },
+            listDirectory = { emptyList() }
+        )
+
+        assertTrue(rebuilt.isEmpty())
+    }
+}

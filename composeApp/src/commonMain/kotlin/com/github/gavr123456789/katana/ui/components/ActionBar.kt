@@ -2,8 +2,8 @@ package com.github.gavr123456789.katana.ui.components
 
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -22,6 +22,7 @@ fun ActionBar(
     onCopy: () -> Unit,
     onRename: () -> Unit,
     onMove: () -> Unit,
+    onShowSelectedFiles: () -> Unit,
     showCreateFolderFromSelection: Boolean,
     onCreateFolderFromSelection: () -> Unit,
     onDelete: () -> Unit,
@@ -57,13 +58,23 @@ fun ActionBar(
                 horizontalArrangement = Arrangement.spacedBy(0.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                // count pill opens the list of selected files
                 Surface(
-                    modifier = Modifier.size(30.dp),
+                    modifier = Modifier.height(28.dp).clickable(onClick = onShowSelectedFiles),
                     color = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
-                    shape = CircleShape
+                    shape = MaterialTheme.shapes.small
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Checklist,
+                            contentDescription = "Show selected files",
+                            modifier = Modifier.size(14.dp)
+                        )
                         Text(
                             text = selectedCount.toString(),
                             style = MaterialTheme.typography.labelLarge
@@ -71,14 +82,15 @@ fun ActionBar(
                     }
                 }
 
-                VerticalDivider(modifier = Modifier.height(20.dp))
-                ActionBarButton(
-                    if (allSelectedAreFavorites) Icons.Filled.Star else Icons.Filled.StarBorder,
-                    if (allSelectedAreFavorites) "Remove from favorites" else "Add to favorites",
-                    onToggleFavorites,
-                    enabled = canToggleFavorites
-                )
-                VerticalDivider(modifier = Modifier.height(20.dp))
+                if (selectedCount <= 1) {
+                    VerticalDivider(modifier = Modifier.height(20.dp))
+                    ActionBarButton(
+                        if (allSelectedAreFavorites) Icons.Filled.Star else Icons.Filled.StarBorder,
+                        if (allSelectedAreFavorites) "Remove from favorites" else "Add to favorites",
+                        onToggleFavorites,
+                        enabled = canToggleFavorites
+                    )
+                }
                 ActionBarButton(Icons.Filled.ContentCopy, "Copy", onCopy)
                 VerticalDivider(modifier = Modifier.height(20.dp))
                 ActionBarButton(Icons.Filled.Edit, "Rename", onRename)

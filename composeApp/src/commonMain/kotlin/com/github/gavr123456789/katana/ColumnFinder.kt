@@ -15,14 +15,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.NoteAdd
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
@@ -53,6 +57,7 @@ import com.github.gavr123456789.katana.data.SessionState
 import com.github.gavr123456789.katana.data.SavedColumn
 import com.github.gavr123456789.katana.data.SavedColumnType
 import com.github.gavr123456789.katana.data.MediaProgress
+import com.github.gavr123456789.katana.ui.AppTheme
 import com.github.gavr123456789.katana.ui.UiDimensions
 import com.github.gavr123456789.katana.ui.getDimensions
 import kotlinx.coroutines.Dispatchers
@@ -64,14 +69,14 @@ private data class PendingDirtyEditorAction(
 )
 
 private const val MIN_COLUMN_WIDTH_DP = 160f
-private const val MAX_COLUMN_WIDTH_DP = 560f
-private val columnResizeHandleWidth = 2.dp
+private const val MAX_COLUMN_WIDTH_DP = 720f
+private val columnResizeHandleWidth = 12.dp
 private val columnCornerRadius = 8.dp
 
-private fun navigationColumnWidthKey(treeId: Long, columnKey: String): String =
+internal fun navigationColumnWidthKey(treeId: Long, columnKey: String): String =
     "$treeId::$columnKey"
 
-private fun navigationColumnWidthKey(identity: NavigationColumnIdentity): String =
+internal fun navigationColumnWidthKey(identity: NavigationColumnIdentity): String =
     navigationColumnWidthKey(identity.treeId, identity.columnKey)
 
 private fun savedColumnWidthKey(column: SavedColumn): String? {
@@ -83,6 +88,10 @@ private fun savedColumnWidthKey(column: SavedColumn): String? {
         SavedColumnType.VIDEO -> "video_${column.path}"
         SavedColumnType.TEXT -> "txt_${column.path}"
         SavedColumnType.PDF -> "pdf_${column.path}"
+        SavedColumnType.EPUB -> "epub_${column.path}"
+        SavedColumnType.SQLITE -> "sqlite_${column.path}"
+        SavedColumnType.JSON -> "json_${column.path}"
+        SavedColumnType.STRUCTURED -> "structured_${column.structuredFormat}_${column.path}"
         SavedColumnType.TERMINAL -> "term_${column.path}"
     }
     return navigationColumnWidthKey(treeId, stableKey)
@@ -102,7 +111,7 @@ private fun loadColumnWithSavedSort(
 
 @Composable
 fun ColumnFinder(
-    theme: ColorScheme,
+    startupDirectory: String? = null,
     onRequestDirectoryAccess: (((String) -> Unit) -> Unit)? = null
 ) {
     val fileSystemProvider = remember { FileSystemProvider() }
@@ -111,6 +120,8 @@ fun ColumnFinder(
     val database = remember { KatanaDatabase(fileSystemProvider) }
     val settingsManager = remember { SettingsManager(fileSystemProvider) }
     var settings by remember { mutableStateOf(settingsManager.load()) }
+    val currentTheme = AppTheme.fromId(settings.theme)
+    var showThemeDialog by remember { mutableStateOf(false) }
     val dimensions = remember(settings.size) { getDimensions(settings.size) }
     var mountedVolumes by remember { mutableStateOf(emptyList<MountedVolume>()) }
     var recursiveDirectorySizeCache by remember(fileSystemProvider) {
@@ -182,12 +193,57 @@ fun ColumnFinder(
                             restoredSelectedPaths.add(null)
                             restoredTreeIds.add(savedCol.treeId)
                         }
+                        SavedColumnType.EPUB -> {
+                            val name = getFileName(savedCol.path)
+                            restoredColumns.add(ColumnType.EpubPreview(savedCol.path, name, savedCol.isPinned))
+                            restoredSelectedPaths.add(null)
+                            restoredTreeIds.add(savedCol.treeId)
+                        }
+                        SavedColumnType.SQLITE -> {
+                            val name = getFileName(savedCol.path)
+                            restoredColumns.add(ColumnType.SqlitePreview(savedCol.path, name, savedCol.isPinned))
+                            restoredSelectedPaths.add(null)
+                            restoredTreeIds.add(savedCol.treeId)
+                        }
+                        SavedColumnType.JSON -> {
+                            try {
+                                loadStructuredTreeColumn(savedCol.path, fileSystemProvider::readText)
+                                restoredColumns.add(
+                                    ColumnType.StructuredPreview(
+                                        format = "json",
+                                        path = savedCol.path,
+                                        fileName = structuredPreviewTitle(savedCol.path, fileSystemProvider::readText),
+                                        isPinned = savedCol.isPinned
+                                    )
+                                )
+                                restoredSelectedPaths.add(null)
+                                restoredTreeIds.add(savedCol.treeId)
+                            } catch (_: Throwable) {
+                            }
+                        }
+                        SavedColumnType.STRUCTURED -> {
+                            val format = savedCol.structuredFormat
+                            if (format != null) {
+                                try {
+                                    loadStructuredTreeColumn(savedCol.path, fileSystemProvider::readText)
+                                    restoredColumns.add(
+                                        ColumnType.StructuredPreview(
+                                            format = format,
+                                            path = savedCol.path,
+                                            fileName = structuredPreviewTitle(savedCol.path, fileSystemProvider::readText),
+                                            isPinned = savedCol.isPinned
+                                        )
+                                    )
+                                    restoredSelectedPaths.add(null)
+                                    restoredTreeIds.add(savedCol.treeId)
+                                } catch (_: Throwable) {
+                                }
+                            }
+                        }
                         SavedColumnType.TERMINAL -> {
                             restoredColumns.add(
                                 ColumnType.Terminal(
                                     savedCol.path,
-                                    savedCol.history,
-                                    savedCol.commandHistory,
                                     isPinned = savedCol.isPinned
                                 )
                             )
@@ -219,6 +275,16 @@ fun ColumnFinder(
                             restoredTreeIds.add(null)
                         } else if (isTextFile(path)) {
                             restoredColumns.add(ColumnType.TextEditor(path, name))
+                            restoredSelectedPaths.add(null)
+                            restoredTreeIds.add(null)
+                        } else if (isSqliteFile(path)) {
+                            restoredColumns.add(ColumnType.SqlitePreview(path, name))
+                        } else if (isStructuredTreeFile(path)) {
+                            restoredColumns.add(requireNotNull(structuredPreviewColumnForFile(path, name)))
+                            restoredSelectedPaths.add(null)
+                            restoredTreeIds.add(null)
+                        } else if (isEpubFile(path)) {
+                            restoredColumns.add(ColumnType.EpubPreview(path, name))
                             restoredSelectedPaths.add(null)
                             restoredTreeIds.add(null)
                         } else if (isPdfFile(path)) {
@@ -277,6 +343,9 @@ fun ColumnFinder(
         )
     }
     var resizingColumnIdentity by remember { mutableStateOf<NavigationColumnIdentity?>(null) }
+    // one indicator per stable column keeps the resize strip useful for scrolling
+    var directoryScrollProgress by remember { mutableStateOf(emptyMap<String, Float>()) }
+    var directoryScrollControllers by remember { mutableStateOf(emptyMap<String, (Float) -> Unit>()) }
 
     // Helper properties for cleaner code (read-only)
     val columns = state.columns
@@ -299,8 +368,24 @@ fun ColumnFinder(
         mutableStateOf(restoredAnchor)
     }
     var isActionBarVisible by remember { mutableStateOf(selectedFiles.isNotEmpty()) }
+    var showSelectedFilesDialog by remember { mutableStateOf(false) }
+    var selectionPanelBasePath by remember { mutableStateOf("") }
+    var selectionPanelPendingPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
+    // files stay listed in the open panel even after they are deselected
+    var selectionPanelItemPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
     var clipboardFiles by remember { mutableStateOf(listOf<String>()) }
     var clipboardMode by remember { mutableStateOf<ClipboardMode?>(null) }
+
+    // sqlite editor bridge between the active preview and the bottom action row
+    var sqliteEditorState by remember { mutableStateOf<SqliteEditorUiState?>(null) }
+    var sqliteEditorRequest by remember { mutableStateOf<SqliteEditorRequest?>(null) }
+    var sqliteEditorRequestNumber by remember { mutableLongStateOf(0L) }
+    val requestSqliteEditorAction: (SqliteEditorAction) -> Unit = { action ->
+        sqliteEditorRequestNumber += 1L
+        sqliteEditorRequest = SqliteEditorRequest(action, sqliteEditorRequestNumber)
+    }
+    val activeSqlitePath = (state.columns.lastOrNull() as? ColumnType.SqlitePreview)?.path
+    val activeSqliteEditorState = sqliteEditorState?.takeIf { it.path == activeSqlitePath }
 
     // Rename dialog state
     var showRenameDialog by remember { mutableStateOf(false) }
@@ -357,9 +442,11 @@ fun ColumnFinder(
 
     // Target column selection state (for copying/moving).
     var selectedTargetColumnIdentity by remember { mutableStateOf<NavigationColumnIdentity?>(null) }
+    var minimapScrollTarget by remember { mutableStateOf<NavigationColumnIdentity?>(null) }
     var requestedKeyboardFocusIdentity by remember { mutableStateOf<NavigationColumnIdentity?>(null) }
     var requestedKeyboardFocusFirstItem by remember { mutableStateOf(false) }
     var requestedKeyboardFocusPreviewIdentity by remember { mutableStateOf<NavigationColumnIdentity?>(null) }
+    var requestedKeyboardFocusReaderStage by remember { mutableStateOf<ReaderFocusStage?>(null) }
     var focusedDirectoryPath by remember {
         val savedActiveDirectoryPath = lastSession?.activeDirectoryPath
         mutableStateOf(
@@ -411,6 +498,19 @@ fun ColumnFinder(
         }
     }
 
+    fun requestKeyboardFocusBeforeReader(readerColumnIndex: Int) {
+        val directoryIndex = state.columns
+            .take(readerColumnIndex)
+            .indexOfLast { it is ColumnType.Directory }
+        if (directoryIndex < 0) return
+
+        navigationColumnIdentityForColumn(state, directoryIndex)?.let { identity ->
+            requestedKeyboardFocusIdentity = identity
+            requestedKeyboardFocusFirstItem = false
+        }
+        requestedKeyboardFocusReaderStage = null
+    }
+
     fun requestKeyboardFocusInActiveDirectory(focusFirstItem: Boolean) {
         val currentState = state
         val activePath = activeDirectoryPath(currentState.columns, focusedDirectoryPath)
@@ -438,6 +538,7 @@ fun ColumnFinder(
     var keyboardFilePreviewTarget by remember { mutableStateOf<KeyboardFilePreviewTarget?>(null) }
     var keyboardFolderPreviewData by remember { mutableStateOf<KeyboardFolderPreviewContent?>(null) }
     var keyboardFolderPreviewSortBarVisible by remember { mutableStateOf(false) }
+    var keyboardStructuredPreviewTarget by remember { mutableStateOf<KeyboardStructuredPreviewTarget?>(null) }
     var requestedPreviewCloseScrollIdentity by remember { mutableStateOf<NavigationColumnIdentity?>(null) }
     val requestedPreviewCloseScrollColumnIndex =
         navigationColumnIndex(state, requestedPreviewCloseScrollIdentity) ?: -1
@@ -455,7 +556,8 @@ fun ColumnFinder(
         requestedKeyboardFocusPreviewIdentity,
         requestedPreviewCloseScrollIdentity,
         keyboardFolderPreviewTarget,
-        keyboardFilePreviewTarget
+        keyboardFilePreviewTarget,
+        keyboardStructuredPreviewTarget
     ) {
         if (selectedTargetColumnIdentity != null &&
             navigationTreeColumnLocation(state, selectedTargetColumnIdentity) == null
@@ -492,6 +594,9 @@ fun ColumnFinder(
         }
         keyboardFilePreviewTarget?.sourceColumnIdentity?.let { identity ->
             if (navigationColumnIndex(state, identity) == null) keyboardFilePreviewTarget = null
+        }
+        keyboardStructuredPreviewTarget?.sourceColumnIdentity?.let { identity ->
+            if (navigationColumnIndex(state, identity) == null) keyboardStructuredPreviewTarget = null
         }
     }
 
@@ -612,6 +717,25 @@ fun ColumnFinder(
                 isPinned = isPinnedTreeRoot,
                 treeId = treeId
             )
+            is ColumnType.EpubPreview -> SavedColumn(
+                SavedColumnType.EPUB,
+                col.path,
+                isPinned = isPinnedTreeRoot,
+                treeId = treeId
+            )
+            is ColumnType.SqlitePreview -> SavedColumn(
+                SavedColumnType.SQLITE,
+                col.path,
+                isPinned = isPinnedTreeRoot,
+                treeId = treeId
+            )
+            is ColumnType.StructuredPreview -> SavedColumn(
+                SavedColumnType.STRUCTURED,
+                col.path,
+                isPinned = isPinnedTreeRoot,
+                structuredFormat = col.format,
+                treeId = treeId
+            )
             is ColumnType.PdfPreview -> SavedColumn(
                 SavedColumnType.PDF,
                 col.path,
@@ -621,9 +745,7 @@ fun ColumnFinder(
             is ColumnType.Terminal -> SavedColumn(
                 SavedColumnType.TERMINAL,
                 col.path,
-                col.history,
-                col.commandHistory,
-                isPinnedTreeRoot,
+                isPinned = isPinnedTreeRoot,
                 treeId = treeId
             )
         }
@@ -724,12 +846,17 @@ fun ColumnFinder(
         }
     }
 
-    val openDirectoryRoot: (String) -> Unit = { path ->
+    fun openDirectory(path: String, asNewTree: Boolean) {
         if (fileSystemProvider.isDirectory(path)) {
             recursiveDirectorySizeCache = emptyMap()
             directoryListingCache.invalidate(path)
             val rootColumn = ColumnType.Directory(loadColumnWithSavedSort(path, directoryListingCache, settings.directorySortPreferences))
-            requestFinderState(replaceLastNavigationTreeRoot(state, rootColumn))
+            val nextState = if (asNewTree) {
+                appendNavigationTreeRoot(state, rootColumn)
+            } else {
+                replaceLastNavigationTreeRoot(state, rootColumn)
+            }
+            requestFinderState(nextState)
             selectedFiles = emptySet()
             selectionAnchor = null
             isActionBarVisible = false
@@ -741,6 +868,17 @@ fun ColumnFinder(
             textEditorToolBarVisibleColumnIdentity = null
         } else {
             coroutineScope.launch { snackbarHostState.showSnackbar("Folder is unavailable: $path") }
+        }
+    }
+
+    val openDirectoryRoot: (String) -> Unit = { path ->
+        openDirectory(path, false)
+    }
+
+    // opens a command line folder as one more tree on first launch
+    LaunchedEffect(startupDirectory, fileSystemProvider) {
+        if (startupDirectory != null) {
+            openDirectory(startupDirectory, true)
         }
     }
 
@@ -848,11 +986,30 @@ fun ColumnFinder(
                             null
                         }
                     }
+                    is ColumnType.StructuredPreview -> {
+                        val location = structuredTreeLocation(oldColumn.path)
+                        if (location == null) {
+                            null
+                        } else {
+                            val mappedSource = remapFilePath(location.sourcePath, mappings)
+                            val exists = directoryListingCache.listFiles(getParentPath(mappedSource))
+                                .any { it.path == mappedSource }
+                            if (exists) {
+                                oldColumn.copy(
+                                    path = structuredTreePath(oldColumn.format, mappedSource, location.pointer)
+                                ) to -1
+                            } else {
+                                null
+                            }
+                        }
+                    }
                     is ColumnType.ImagePreview,
                     is ColumnType.AudioPreview,
                     is ColumnType.VideoPreview,
                     is ColumnType.TextEditor,
-                    is ColumnType.PdfPreview -> {
+                    is ColumnType.SqlitePreview,
+                    is ColumnType.PdfPreview,
+                    is ColumnType.EpubPreview -> {
                         val exists = directoryListingCache.listFiles(getParentPath(mappedPath))
                             .any { it.path == mappedPath }
                         if (exists) {
@@ -862,6 +1019,8 @@ fun ColumnFinder(
                                 is ColumnType.VideoPreview -> oldColumn.copy(path = mappedPath, fileName = getFileName(mappedPath))
                                 is ColumnType.TextEditor -> oldColumn.copy(path = mappedPath, fileName = getFileName(mappedPath))
                                 is ColumnType.PdfPreview -> oldColumn.copy(path = mappedPath, fileName = getFileName(mappedPath))
+                                is ColumnType.EpubPreview -> oldColumn.copy(path = mappedPath, fileName = getFileName(mappedPath))
+                                is ColumnType.SqlitePreview -> oldColumn.copy(path = mappedPath, fileName = getFileName(mappedPath))
                             }
                             previewColumn to -1
                         } else {
@@ -984,6 +1143,9 @@ fun ColumnFinder(
         val result = fileOperationService.execute(plan.copy(conflictPolicy = policy))
         reportOperationResult(result)
         syncStateAfterChange(result)
+        if (showSelectedFilesDialog && result.successful > 0 && plan.operation == FileOperation.MOVE) {
+            selectionPanelItemPaths = selectionPanelItemPaths - result.pathMappings.keys
+        }
         selectedFiles = emptySet()
         selectionAnchor = null
         isActionBarVisible = false
@@ -1008,7 +1170,10 @@ fun ColumnFinder(
                 is ColumnType.AudioPreview -> getParentPath(targetColumn.path)
                 is ColumnType.VideoPreview -> getParentPath(targetColumn.path)
                 is ColumnType.TextEditor -> getParentPath(targetColumn.path)
+                is ColumnType.EpubPreview -> getParentPath(targetColumn.path)
                 is ColumnType.PdfPreview -> getParentPath(targetColumn.path)
+                is ColumnType.SqlitePreview -> getParentPath(targetColumn.path)
+                is ColumnType.StructuredPreview -> getParentPath(structuredPreviewSourcePath(targetColumn.path) ?: fileSystemProvider.getUserHome())
                 is ColumnType.Terminal -> targetColumn.path
                 null -> null
             }
@@ -1054,6 +1219,19 @@ fun ColumnFinder(
 
     val activePath = activeDirectoryPath(columns, focusedDirectoryPath) ?: fileSystemProvider.getUserHome()
     val displayedActivePath = fileSystemProvider.displayPathWithHomeAlias(activePath)
+    val minimapDensity = LocalDensity.current
+    val minimapAvailableWidthDp = with(minimapDensity) {
+        (columnStripRightInWindow - columnStripLeftInWindow).toDp().value
+    }
+    val minimapExpandedWidthUnit = if (expandedColumnIndex >= 0) {
+        expandedPreviewWidthDp(minimapAvailableWidthDp) / dimensions.columnWidth.value
+    } else {
+        null
+    }
+    val activateMinimapColumn: (NavigationColumnIdentity) -> Unit = { identity ->
+        activateColumn(identity, activePath)
+        minimapScrollTarget = identity
+    }
     val openDirectoryPaths = state.columns
         .filterIsInstance<ColumnType.Directory>()
         .mapTo(linkedSetOf()) { it.data.path }
@@ -1150,6 +1328,9 @@ fun ColumnFinder(
                     val result = fileOperationService.execute(plan)
                     reportOperationResult(result)
                     syncStateAfterChange(result)
+                    if (showSelectedFilesDialog && result.successful > 0) {
+                        selectionPanelItemPaths = selectionPanelItemPaths - sources.toSet()
+                    }
                     selectedFiles = emptySet()
                     selectionAnchor = null
                     isActionBarVisible = false
@@ -1184,19 +1365,54 @@ fun ColumnFinder(
         }
     }
 
+    // temporary artifacts from the selection panel are moved to trash when released
+    val trashSelectionPanelPending: (Collection<String>) -> Unit = { paths ->
+        val targets = paths.filter { it.isNotBlank() }.distinct()
+        if (targets.isNotEmpty()) {
+            coroutineScope.launch {
+                val plan = fileOperationService.plan(FileOperation.DELETE, sources = targets)
+                val result = fileOperationService.execute(plan)
+                if (result.successful > 0) syncStateAfterChange(result)
+            }
+        }
+    }
+
+    // one shared close path for the panel cross and the count pill
+    val closeSelectionPanel: () -> Unit = {
+        val pending = selectionPanelPendingPaths
+        selectionPanelPendingPaths = emptySet()
+        showSelectedFilesDialog = false
+        trashSelectionPanelPending(pending)
+    }
+
     val archiveSelectedFiles: () -> Unit = {
         val sources = topLevelFilePaths(selectedFiles.toList())
         if (sources.isNotEmpty()) {
             coroutineScope.launch {
+                val destinationDirectory = if (showSelectedFilesDialog) {
+                    selectionPanelBasePath
+                } else {
+                    activePath
+                }
                 val result = withContext(Dispatchers.Default) {
-                    fileOperationService.createArchive(sources, activePath)
+                    fileOperationService.createArchive(sources, destinationDirectory)
                 }
                 reportOperationResult(result)
                 if (result.successful > 0) syncStateAfterChange(result)
-                selectedFiles = emptySet()
-                selectionAnchor = null
-                isActionBarVisible = false
-                selectedTargetColumnIdentity = null
+                val createdArchivePath = result.pathMappings[""]
+                if (showSelectedFilesDialog && createdArchivePath != null) {
+                    // keep only the new archive selected and mark it temporary
+                    selectedFiles = setOf(createdArchivePath)
+                    selectionAnchor = SelectionAnchor(VIRTUAL_SELECTION_PATH, createdArchivePath)
+                    selectionPanelPendingPaths = selectionPanelPendingPaths + createdArchivePath
+                    selectionPanelItemPaths = selectionPanelItemPaths + createdArchivePath
+                    isActionBarVisible = true
+                } else {
+                    selectedFiles = emptySet()
+                    selectionAnchor = null
+                    isActionBarVisible = false
+                    selectedTargetColumnIdentity = null
+                }
             }
         }
     }
@@ -1241,7 +1457,7 @@ fun ColumnFinder(
             FileKeyboardCommand.NEW_FILE -> { createDialogFolder = false; createItemName = "" }
             FileKeyboardCommand.NEW_FOLDER -> { createDialogFolder = true; createItemName = "" }
             FileKeyboardCommand.DELETE -> requestDeleteSelected()
-            FileKeyboardCommand.TOGGLE_FAVORITES -> toggleSelectedFavorites()
+            FileKeyboardCommand.TOGGLE_FAVORITES -> if (selectedFiles.size <= 1) toggleSelectedFavorites()
             FileKeyboardCommand.ARCHIVE -> if (fileOperationService.supportsArchiveCreation) archiveSelectedFiles()
             FileKeyboardCommand.EXTRACT -> if (fileOperationService.supportsArchiveExtraction) extractSelectedArchives()
         }
@@ -1257,7 +1473,7 @@ fun ColumnFinder(
     @Suppress("DEPRECATION") // Shared text clipboard bridge; the replacement needs platform-specific ClipEntry creation.
     val clipboardManager = LocalClipboardManager.current
 
-    MaterialTheme(colorScheme = theme) {
+    MaterialTheme(colorScheme = currentTheme.scheme) {
         Box(modifier = Modifier.fillMaxSize()) {
             Column(
                 modifier = Modifier
@@ -1284,6 +1500,17 @@ fun ColumnFinder(
             ActionBar(
                 selectedCount = selectedFiles.size,
                 visible = isActionBarVisible,
+                onShowSelectedFiles = {
+                    if (showSelectedFilesDialog) {
+                        closeSelectionPanel()
+                    } else {
+                        val topLevel = topLevelFilePaths(selectedFiles.toList())
+                        val parents = topLevel.map(::getParentPath).distinct()
+                        selectionPanelBasePath = parents.singleOrNull() ?: activePath
+                        selectionPanelItemPaths = topLevel.toSet()
+                        showSelectedFilesDialog = true
+                    }
+                },
                 onCopy = { startTransfer(FileOperation.COPY) },
                 onRename = requestRenameSelected,
                 onMove = { startTransfer(FileOperation.MOVE) },
@@ -1295,7 +1522,11 @@ fun ColumnFinder(
                         sources.any { getParentPath(it) == parent }
                     }
                     createFolderFromSelectionPaths = sources
-                    createFolderParentPath = commonParent ?: anchorParent ?: activePath
+                    createFolderParentPath = if (showSelectedFilesDialog) {
+                        selectionPanelBasePath
+                    } else {
+                        commonParent ?: anchorParent ?: activePath
+                    }
                     createItemName = ""
                     createDialogFolder = true
                 },
@@ -1398,7 +1629,10 @@ fun ColumnFinder(
                             is ColumnType.AudioPreview -> getParentPath(target.path)
                             is ColumnType.VideoPreview -> getParentPath(target.path)
                             is ColumnType.TextEditor -> getParentPath(target.path)
+                            is ColumnType.EpubPreview -> getParentPath(target.path)
                             is ColumnType.PdfPreview -> getParentPath(target.path)
+                            is ColumnType.SqlitePreview -> getParentPath(target.path)
+                            is ColumnType.StructuredPreview -> getParentPath(structuredPreviewSourcePath(target.path) ?: fileSystemProvider.getUserHome())
                             is ColumnType.Terminal -> target.path
                             null -> state.navigationTrees.asReversed()
                                 .firstNotNullOfOrNull { tree -> tree.columns.lastOrNull { it is ColumnType.Directory }?.path }
@@ -1452,6 +1686,13 @@ fun ColumnFinder(
                                         }
                                         plan.conflicts.isNotEmpty() -> pendingConflictPlan = plan
                                         else -> executeTransfer(plan, ConflictPolicy.ASK)
+                                    }
+                                    if (showSelectedFilesDialog && createdFolderPath != null) {
+                                        // keep grouping result selected inside the panel
+                                        selectedFiles = setOf(createdFolderPath)
+                                        selectionAnchor = SelectionAnchor(VIRTUAL_SELECTION_PATH, createdFolderPath)
+                                        selectionPanelItemPaths = selectionPanelItemPaths + createdFolderPath
+                                        isActionBarVisible = true
                                     }
                                 }
                             }
@@ -1610,7 +1851,8 @@ fun ColumnFinder(
             // Columns container
             val scrollState = rememberScrollState()
 
-            Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            Row(modifier = Modifier.fillMaxSize()) {
                 FavoritesSidebar(
                     favoritePaths = settings.favoritePaths,
                     mountedVolumes = mountedVolumes,
@@ -1642,6 +1884,23 @@ fun ColumnFinder(
                 val columnPadding = dimensions.columnPadding
                 val normalColumnWidth = dimensions.columnWidth
 
+                fun defaultColumnWidth(columnIndex: Int): Dp {
+                    val column = columns.getOrNull(columnIndex)
+                    val isWidePreview = column is ColumnType.ImagePreview ||
+                        column is ColumnType.AudioPreview ||
+                        column is ColumnType.VideoPreview ||
+                        column is ColumnType.TextEditor ||
+                        column is ColumnType.PdfPreview || column is ColumnType.EpubPreview ||
+                        column is ColumnType.SqlitePreview
+                    return if (isWidePreview) {
+                        (normalColumnWidth.value * 2.5f)
+                            .coerceIn(MIN_COLUMN_WIDTH_DP, MAX_COLUMN_WIDTH_DP)
+                            .dp
+                    } else {
+                        normalColumnWidth
+                    }
+                }
+
                 // maxWidth is the space left beside favorites; remove the column-row padding and tree gaps.
                 val treeGap = 16.dp
                 val treeCount = state.navigationTrees.size
@@ -1653,16 +1912,43 @@ fun ColumnFinder(
 
                 val density = LocalDensity.current
 
-                fun hasResizableNextColumn(columnIndex: Int): Boolean =
-                    columnIndex in columns.indices &&
-                        columnIndex + 1 in columns.indices &&
-                        expandedColumnIndex != columnIndex
+                fun resizeColumns(
+                    sourceIdentity: NavigationColumnIdentity,
+                    sourceColumnIndex: Int,
+                    deltaWidthDp: Float,
+                    shiftPressed: Boolean
+                ) {
+                    if (shiftPressed) {
+                        var nextOverrides = columnWidthOverrides
+                        columns.forEachIndexed { index, _ ->
+                            if (index == expandedColumnIndex) return@forEachIndexed
+                            val identity = navigationColumnIdentityForColumn(state, index) ?: return@forEachIndexed
+                            val key = navigationColumnWidthKey(identity)
+                            val currentWidth = columnWidthOverrides[key] ?: defaultColumnWidth(index).value
+                            val nextWidth = (currentWidth + deltaWidthDp)
+                                .coerceIn(MIN_COLUMN_WIDTH_DP, MAX_COLUMN_WIDTH_DP)
+                            if (nextWidth != currentWidth) {
+                                nextOverrides = nextOverrides + (key to nextWidth)
+                            }
+                        }
+                        columnWidthOverrides = nextOverrides
+                        return
+                    }
+
+                    val key = navigationColumnWidthKey(sourceIdentity)
+                    val currentWidth = columnWidthOverrides[key] ?: defaultColumnWidth(sourceColumnIndex).value
+                    val nextWidth = (currentWidth + deltaWidthDp)
+                        .coerceIn(MIN_COLUMN_WIDTH_DP, MAX_COLUMN_WIDTH_DP)
+                    if (nextWidth != currentWidth) {
+                        columnWidthOverrides = columnWidthOverrides + (key to nextWidth)
+                    }
+                }
 
                 fun columnWidth(columnIndex: Int): Dp {
                     if (expandedColumnIndex == columnIndex) return expandedWidth
                     val identity = navigationColumnIdentityForColumn(state, columnIndex)
                     val savedWidth = identity?.let { columnWidthOverrides[navigationColumnWidthKey(it)] }
-                    return normalizedColumnWidth(savedWidth)?.dp ?: normalColumnWidth
+                    return normalizedColumnWidth(savedWidth)?.dp ?: defaultColumnWidth(columnIndex)
                 }
 
                 fun columnStartOffset(columnIndex: Int): Int {
@@ -1670,7 +1956,6 @@ fun ColumnFinder(
                     for (index in 0 until columnIndex) {
                         if (index > 0 && state.isNavigationTreeRootColumn(index)) offset += treeGap
                         offset += columnWidth(index)
-                        if (hasResizableNextColumn(index)) offset += columnResizeHandleWidth
                     }
                     if (columnIndex > 0 && state.isNavigationTreeRootColumn(columnIndex)) offset += treeGap
                     return (offset.value * density.density).toInt()
@@ -1682,14 +1967,30 @@ fun ColumnFinder(
                 fun savedColumnWidth(columnIndex: Int): Dp {
                     val identity = navigationColumnIdentityForColumn(state, columnIndex)
                     val savedWidth = identity?.let { columnWidthOverrides[navigationColumnWidthKey(it)] }
-                    return normalizedColumnWidth(savedWidth)?.dp ?: normalColumnWidth
+                    return normalizedColumnWidth(savedWidth)?.dp ?: defaultColumnWidth(columnIndex)
                 }
 
                 fun expandedColumnScrollOffset(columnIndex: Int): Int {
                     val startPx = with(density) { columnStartOffset(columnIndex).toFloat() }
                     val expandedPx = with(density) { expandedWidth.toPx() }
                     val viewportPx = with(density) { maxWidth.toPx() }
-                    return (startPx + expandedPx - viewportPx).toInt().coerceIn(0, scrollState.maxValue)
+                    val edgePaddingPx = with(density) { containerPadding.toPx() }
+                    // align the expanded edge with the inner content edge not the window edge
+                    return (startPx + expandedPx + edgePaddingPx - viewportPx)
+                        .toInt()
+                        .coerceIn(0, scrollState.maxValue)
+                }
+
+
+                LaunchedEffect(state, minimapScrollTarget) {
+                    val targetIndex = navigationColumnIndex(state, minimapScrollTarget) ?: return@LaunchedEffect
+                    val targetOffset = if (expandedColumnIndex == targetIndex) {
+                        expandedColumnScrollOffset(targetIndex)
+                    } else {
+                        columnScrollOffset(targetIndex)
+                    }
+                    scrollState.animateScrollTo(targetOffset)
+                    minimapScrollTarget = null
                 }
 
                 val basePreviewWidth = if (expandedColumnIndex in columns.indices) {
@@ -1717,6 +2018,9 @@ fun ColumnFinder(
                         target.sourceColumnIdentity?.let { navigationColumnIndex(state, it) }
                             ?: target.sourceColumnIndex.takeIf { it >= 0 }
                     } ?: keyboardFilePreviewTarget?.let { target ->
+                        target.sourceColumnIdentity?.let { navigationColumnIndex(state, it) }
+                            ?: target.sourceColumnIndex.takeIf { it >= 0 }
+                    } ?: keyboardStructuredPreviewTarget?.let { target ->
                         target.sourceColumnIdentity?.let { navigationColumnIndex(state, it) }
                             ?: target.sourceColumnIndex.takeIf { it >= 0 }
                     } ?: return@LaunchedEffect
@@ -1751,7 +2055,6 @@ fun ColumnFinder(
                         for (index in 0 until rootIndex) {
                             if (index > 0 && state.isNavigationTreeRootColumn(index)) rootOffset += treeGap
                             rootOffset += columnWidth(index)
-                            if (hasResizableNextColumn(index)) rootOffset += columnResizeHandleWidth
                         }
                         if (rootIndex > 0 && state.isNavigationTreeRootColumn(rootIndex)) rootOffset += treeGap
                         val targetScroll = (rootOffset.value * density.density).toInt()
@@ -1845,7 +2148,8 @@ fun ColumnFinder(
                         state,
                         keyboardFolderPreviewTarget,
                         keyboardFilePreviewTarget,
-                        keyboardFolderPreviewData
+                        keyboardFolderPreviewData,
+                        keyboardStructuredPreviewTarget
                     )
                     displayColumns.forEachIndexed { displayIndex, displayColumn ->
                         val columnIndex = displayColumn.stateColumnIndex
@@ -1854,12 +2158,14 @@ fun ColumnFinder(
                         val isFilePreview = displayColumn.isFilePreview
                         val isFolderPreviewLoading = isFolderPreview &&
                             keyboardFolderPreviewData?.target != keyboardFolderPreviewTarget
-                        val isKeyboardPreview = isFolderPreview || isFilePreview
+                        val isStructuredPreview = displayColumn.isStructuredPreview
+                        val isKeyboardPreview = isFolderPreview || isFilePreview || isStructuredPreview
                         val isPreviewColumn = column is ColumnType.ImagePreview ||
                             column is ColumnType.AudioPreview ||
                             column is ColumnType.VideoPreview ||
                             column is ColumnType.TextEditor ||
-                            column is ColumnType.PdfPreview
+                            column is ColumnType.PdfPreview || column is ColumnType.EpubPreview ||
+                            column is ColumnType.SqlitePreview || column is ColumnType.StructuredPreview
                         val stableColumnIdentity = if (isKeyboardPreview) null
                             else navigationColumnIdentityForColumn(state, columnIndex)
                         val stableColumnLocation = navigationTreeColumnLocation(state, stableColumnIdentity)
@@ -1867,7 +2173,7 @@ fun ColumnFinder(
                         val startsTree = !isKeyboardPreview && state.isNavigationTreeRootColumn(columnIndex)
                         val endsTree = displayIndex == displayColumns.lastIndex ||
                             displayColumns.getOrNull(displayIndex + 1)?.let { next ->
-                                !next.isFolderPreview && !next.isFilePreview &&
+                                !next.isFolderPreview && !next.isFilePreview && !next.isStructuredPreview &&
                                     state.isNavigationTreeRootColumn(next.stateColumnIndex)
                             } == true
                         val columnShape: Shape = RoundedCornerShape(
@@ -1886,6 +2192,9 @@ fun ColumnFinder(
                                 "tree_${identity.treeId}_${columnStableKey(column)}"
                             } ?: "folder_peek_${columnIndex}_${column.path}"
                             isFilePreview -> "file_peek_" + columnIndex
+                            isStructuredPreview -> keyboardStructuredPreviewTarget?.sourceColumnIdentity?.let { identity ->
+                                "tree_${identity.treeId}_${columnStableKey(column)}"
+                            } ?: "structured_peek_${columnIndex}_${column.path}"
                             else -> stableColumnIdentity?.let { identity ->
                                 "tree_${identity.treeId}_${identity.columnKey}"
                             } ?: columnStableKey(column)
@@ -1964,19 +2273,68 @@ fun ColumnFinder(
                             }
                         }
 
-                        val nextDisplayColumn = displayColumns.getOrNull(displayIndex + 1)
-                        val canResizeAfterColumn = stableColumnIdentity != null &&
-                            nextDisplayColumn != null &&
-                            !nextDisplayColumn.isFolderPreview && !nextDisplayColumn.isFilePreview &&
-                            nextDisplayColumn.stateColumnIndex == columnIndex + 1 &&
-                            hasResizableNextColumn(columnIndex) &&
+                        // peek previews borrow the source column identity so strips never vanish
+                        val resizeHandleIdentity = when {
+                            isFolderPreview -> keyboardFolderPreviewTarget?.sourceColumnIdentity
+                            isFilePreview -> keyboardFilePreviewTarget?.sourceColumnIdentity
+                            isStructuredPreview -> keyboardStructuredPreviewTarget?.sourceColumnIdentity
+                            else -> stableColumnIdentity
+                        }
+                        // key by directory path so stable and preview columns never collide
+                        val scrollIndicatorPath = (column as? ColumnType.Directory)?.data?.path
+                        // edge strips live inside each column so rounded edges stay intact
+                        val canShowColumnResizeStrip = resizeHandleIdentity != null &&
                             !isExpandedColumn
+                        val resizeColumnAtEdge: (Float, Boolean) -> Unit = { deltaWidthDp, shiftPressed ->
+                            if (displayIndex == displayColumns.lastIndex &&
+                                isPreviewColumn &&
+                                stableColumnIdentity != null
+                            ) {
+                                val key = navigationColumnWidthKey(stableColumnIdentity)
+                                val currentWidth = columnWidthOverrides[key]
+                                    ?: defaultColumnWidth(columnIndex).value
+                                val nextWidth = (currentWidth + deltaWidthDp)
+                                    .coerceIn(MIN_COLUMN_WIDTH_DP, MAX_COLUMN_WIDTH_DP)
+                                if (nextWidth != currentWidth) {
+                                    if (shiftPressed) {
+                                        resizeColumns(
+                                            sourceIdentity = stableColumnIdentity,
+                                            sourceColumnIndex = columnIndex,
+                                            deltaWidthDp = deltaWidthDp,
+                                            shiftPressed = true
+                                        )
+                                    } else {
+                                        columnWidthOverrides = columnWidthOverrides + (key to nextWidth)
+                                        coroutineScope.launch {
+                                            withFrameNanos { }
+                                            scrollState.scrollTo(
+                                                scrollState.value +
+                                                    with(density) { (nextWidth - currentWidth).dp.toPx() }.toInt()
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                resizeHandleIdentity?.let { identity ->
+                                    resizeColumns(
+                                        sourceIdentity = identity,
+                                        sourceColumnIndex = columnIndex,
+                                        deltaWidthDp = deltaWidthDp,
+                                        shiftPressed = shiftPressed
+                                    )
+                                }
+                            }
+                        }
 
                         key(columnKey) {
                             val storedWidth = stableColumnIdentity?.let { identity ->
                                 columnWidthOverrides[navigationColumnWidthKey(identity)]
                             }?.let(::normalizedColumnWidth)
-                            val targetWidth = if (isExpandedColumn) expandedWidth else storedWidth?.dp ?: normalColumnWidth
+                            val targetWidth = if (isExpandedColumn) {
+                                expandedWidth
+                            } else {
+                                storedWidth?.dp ?: defaultColumnWidth(columnIndex)
+                            }
                             val isResizingThisColumn = resizingColumnIdentity == stableColumnIdentity
                             val animatedWidth by animateDpAsState(
                                 targetValue = targetWidth,
@@ -1988,21 +2346,22 @@ fun ColumnFinder(
                                 .fillMaxHeight()
                                 .padding(vertical = columnPadding)
 
-                            if (isFilePreview) {
-                                displayColumn.filePreviewItem?.let { item ->
-                                    KeyboardFilePreviewColumn(
-                                        item = item,
-                                        sourceColumnIndex = columnIndex,
-                                        fileSystemProvider = fileSystemProvider,
-                                        dimensions = dimensions,
-                                        shape = columnShape,
-                                        modifier = columnModifier
-                                    )
-                                }
-                            } else {
-                                Column(
-                                    modifier = columnModifier
-                                ) {
+                            Box(modifier = columnModifier) {
+                                if (isFilePreview) {
+                                    displayColumn.filePreviewItem?.let { item ->
+                                        KeyboardFilePreviewColumn(
+                                            item = item,
+                                            sourceColumnIndex = columnIndex,
+                                            fileSystemProvider = fileSystemProvider,
+                                            dimensions = dimensions,
+                                            shape = columnShape,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                } else {
+                                    Column(
+                                        modifier = Modifier.fillMaxSize()
+                                    ) {
                                     when (column) {
                                     is ColumnType.Directory -> {
                                         val loadDirectory: (String) -> ColumnData = { path ->
@@ -2099,6 +2458,14 @@ fun ColumnFinder(
                                             canCloseTree = startsTree && state.navigationTrees.size > 1,
                                             dimensions = dimensions,
                                             shape = columnShape,
+                                            onOpenNativeTerminal = {
+                                                openNativeTerminal(column.data.path)
+                                            },
+                                            onItemDoubleClick = { fileItem ->
+                                                if (!fileItem.isDirectory) {
+                                                    openFileInDefaultApp(fileItem.path)
+                                                }
+                                            },
                                             onOpenTerminal = {
                                                 if (isFolderPreview) {
                                                     val (target, opened) = openFolderPreview()
@@ -2173,6 +2540,25 @@ fun ColumnFinder(
                                             onKeyboardFocusLeft = {
                                                 if (!isFolderPreview && focusedDirectoryPath != column.data.path) {
                                                     suppressedDirectorySelectionPath = column.data.path
+                                                }
+                                            },
+                                            onKeyboardNavigateRight = { fileItem ->
+                                                val identity = stableColumnIdentity ?: return@DirectoryColumn false
+                                                val location = navigationTreeColumnLocation(state, identity)
+                                                    ?: return@DirectoryColumn false
+                                                val preview = state.navigationTrees.getOrNull(location.treeIndex)
+                                                    ?.columns
+                                                    ?.getOrNull(location.columnIndex + 1)
+                                                val isReaderFile = isPdfFile(fileItem) || isEpubFile(fileItem)
+                                                if (isReaderFile && preview?.path == fileItem.path) {
+                                                    requestedKeyboardFocusReaderStage = ReaderFocusStage.OUTLINE
+                                                    requestedKeyboardFocusPreviewIdentity = navigationColumnIdentityForColumn(
+                                                        state,
+                                                        location.columnIndex + 1
+                                                    )
+                                                    true
+                                                } else {
+                                                    false
                                                 }
                                             },
                                             onKeyboardFocusedItemChanged = { item ->
@@ -2284,6 +2670,9 @@ fun ColumnFinder(
                                                     if (transition.shouldFocusOpenedPreview) {
                                                         requestedKeyboardFocusPreviewIdentity =
                                                             transition.openedColumnIdentity
+                                                        if (isPdfFile(transition.item) || isEpubFile(transition.item)) {
+                                                            requestedKeyboardFocusReaderStage = ReaderFocusStage.OUTLINE
+                                                        }
                                                     }
                                                 }
                                             },
@@ -2505,6 +2894,24 @@ fun ColumnFinder(
                                                     scrollState.animateScrollTo(newPosition.toInt())
                                                 }
                                             },
+                                            onScrollProgressChange = { progress ->
+                                                scrollIndicatorPath?.let { path ->
+                                                    directoryScrollProgress = if (progress == null) {
+                                                        directoryScrollProgress - path
+                                                    } else {
+                                                        directoryScrollProgress + (path to progress)
+                                                    }
+                                                }
+                                            },
+                                            onScrollControllerChange = { controller ->
+                                                scrollIndicatorPath?.let { path ->
+                                                    directoryScrollControllers = if (controller == null) {
+                                                        directoryScrollControllers - path
+                                                    } else {
+                                                        directoryScrollControllers + (path to controller)
+                                                    }
+                                                }
+                                            },
                                             onRequestDirectoryAccess = onRequestDirectoryAccess?.let { requestAccess ->
                                                 { requestAccess(openDirectoryRoot) }
                                             },
@@ -2688,6 +3095,49 @@ fun ColumnFinder(
                                             keyboardShortcutsEnabled = fileShortcutsEnabled
                                         )
                                     }
+                                    is ColumnType.EpubPreview -> {
+                                        PdfPreviewColumn(
+                                            path = column.path,
+                                            fileName = column.fileName,
+                                            fileSystemProvider = fileSystemProvider,
+                                            isExpanded = isExpandedColumn,
+                                            isTargetSelected = selectedTargetColumnIdentity == stableColumnIdentity,
+                                            dimensions = dimensions,
+                                            shape = columnShape,
+                                            treeIndex = treeIndex,
+                                            onTreeDragChanged = onTreeDragChanged,
+                                            onHeaderClick = {
+                                                selectedTargetColumnIdentity =
+                                                    if (selectedTargetColumnIdentity == stableColumnIdentity) null
+                                                    else stableColumnIdentity
+                                            },
+                                            onHeaderRightClick = {
+                                                stableColumnIdentity?.let { identity ->
+                                                    activateColumn(identity, getParentPath(column.path))
+                                                }
+                                            },
+                                            onExpandClick = togglePreviewExpansion,
+                                            onCloseRequest = closePreviewColumn,
+                                            onDeleteRequest = { requestDeletePaths(listOf(column.path)) },
+                                            shouldRequestKeyboardFocus = requestedKeyboardFocusPreviewIdentity ==
+                                                navigationColumnIdentityForColumn(state, columnIndex),
+                                            onKeyboardFocusRequestConsumed = {
+                                                if (requestedKeyboardFocusPreviewIdentity ==
+                                                    navigationColumnIdentityForColumn(state, columnIndex)
+                                                ) {
+                                                    requestedKeyboardFocusPreviewIdentity = null
+                                                    requestedKeyboardFocusReaderStage = null
+                                                }
+                                            },
+                                            onKeyboardOutlineLeft = {
+                                                requestKeyboardFocusBeforeReader(columnIndex)
+                                            },
+                                            keyboardShortcutsEnabled = fileShortcutsEnabled,
+                                            keyboardFocusStage = requestedKeyboardFocusReaderStage,
+                                            savedMediaProgress = mediaProgress,
+                                            onMediaProgressChanged = recordMediaProgress
+                                        )
+                                    }
                                     is ColumnType.PdfPreview -> {
                                         PdfPreviewColumn(
                                             path = column.path,
@@ -2719,33 +3169,161 @@ fun ColumnFinder(
                                                     navigationColumnIdentityForColumn(state, columnIndex)
                                                 ) {
                                                     requestedKeyboardFocusPreviewIdentity = null
+                                                    requestedKeyboardFocusReaderStage = null
+                                                }
+                                            },
+                                            onKeyboardOutlineLeft = {
+                                                requestKeyboardFocusBeforeReader(columnIndex)
+                                            },
+                                            keyboardShortcutsEnabled = fileShortcutsEnabled,
+                                            keyboardFocusStage = requestedKeyboardFocusReaderStage,
+                                            savedMediaProgress = mediaProgress,
+                                            onMediaProgressChanged = recordMediaProgress
+                                        )
+                                    }
+                                    is ColumnType.SqlitePreview -> {
+                                        SqlitePreviewColumn(
+                                            path = column.path,
+                                            fileName = column.fileName,
+                                            isExpanded = isExpandedColumn,
+                                            isTargetSelected = selectedTargetColumnIdentity == stableColumnIdentity,
+                                            dimensions = dimensions,
+                                            shape = columnShape,
+                                            treeIndex = treeIndex,
+                                            onTreeDragChanged = onTreeDragChanged,
+                                            onHeaderClick = {
+                                                selectedTargetColumnIdentity =
+                                                    if (selectedTargetColumnIdentity == stableColumnIdentity) null
+                                                    else stableColumnIdentity
+                                            },
+                                            onHeaderRightClick = {
+                                                stableColumnIdentity?.let { identity ->
+                                                    activateColumn(identity, getParentPath(column.path))
+                                                }
+                                            },
+                                            onExpandClick = togglePreviewExpansion,
+                                            onCloseRequest = closePreviewColumn,
+                                            onDeleteRequest = { requestDeletePaths(listOf(column.path)) },
+                                            shouldRequestKeyboardFocus = requestedKeyboardFocusPreviewIdentity ==
+                                                navigationColumnIdentityForColumn(state, columnIndex),
+                                            onKeyboardFocusRequestConsumed = {
+                                                if (requestedKeyboardFocusPreviewIdentity ==
+                                                    navigationColumnIdentityForColumn(state, columnIndex)
+                                                ) {
+                                                    requestedKeyboardFocusPreviewIdentity = null
                                                 }
                                             },
                                             keyboardShortcutsEnabled = fileShortcutsEnabled,
-                                            savedMediaProgress = mediaProgress,
-                                            onMediaProgressChanged = recordMediaProgress
+                                            isEditorTarget = column.path == activeSqlitePath,
+                                            onEditorStateChanged = { newState ->
+                                                if (newState.path in state.columns.map { (it as? ColumnType.SqlitePreview)?.path }) {
+                                                    sqliteEditorState = newState
+                                                }
+                                            },
+                                            editorRequest = sqliteEditorRequest,
+                                            onEditorActionHandled = { id ->
+                                                if (sqliteEditorRequest?.id == id) sqliteEditorRequest = null
+                                            }
+                                        )
+                                    }
+                                    is ColumnType.StructuredPreview -> {
+                                        val openStructuredColumn: (FileSystemItem, Boolean) -> Unit = { item, fromKeyboard ->
+                                            val identity = if (isStructuredPreview) {
+                                                keyboardStructuredPreviewTarget?.sourceColumnIdentity
+                                            } else {
+                                                stableColumnIdentity
+                                            }
+                                            if (identity != null) {
+                                                openStructuredItemTransition(state, identity, item.path, fromKeyboard, fileSystemProvider::readText)
+                                                    ?.let { transition ->
+                                                        requestFinderState(transition.state) {
+                                                            if (keyboardStructuredPreviewTarget?.sourceColumnIdentity == identity) {
+                                                                keyboardStructuredPreviewTarget = null
+                                                            }
+                                                            if (transition.shouldFocusOpenedColumn) {
+                                                                requestedKeyboardFocusPreviewIdentity =
+                                                                    transition.openedColumnIdentity
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                        StructuredTreePreviewColumn(
+                                            format = column.format,
+                                            path = column.path,
+                                            fileName = column.fileName,
+                                            readText = fileSystemProvider::readText,
+                                            isExpanded = isExpandedColumn,
+                                            isTargetSelected = selectedTargetColumnIdentity == stableColumnIdentity,
+                                            dimensions = dimensions,
+                                            shape = columnShape,
+                                            treeIndex = treeIndex,
+                                            onTreeDragChanged = if (isStructuredPreview) ({ _, _, _ -> }) else onTreeDragChanged,
+                                            onHeaderClick = if (isStructuredPreview) ({}) else {
+                                                {
+                                                    selectedTargetColumnIdentity =
+                                                        if (selectedTargetColumnIdentity == stableColumnIdentity) null
+                                                        else stableColumnIdentity
+                                                }
+                                            },
+                                            onHeaderRightClick = {},
+                                            onExpandClick = if (isStructuredPreview) ({}) else togglePreviewExpansion,
+                                            onCloseRequest = if (isStructuredPreview) ({
+                                                keyboardStructuredPreviewTarget = null
+                                            }) else closePreviewColumn,
+                                            onDeleteRequest = if (isStructuredPreview) ({}) else {
+                                                {
+                                                    structuredPreviewSourcePath(column.path)
+                                                        ?.let { requestDeletePaths(listOf(it)) }
+                                                }
+                                            },
+                                            shouldRequestKeyboardFocus = requestedKeyboardFocusPreviewIdentity ==
+                                                navigationColumnIdentityForColumn(state, columnIndex),
+                                            onKeyboardFocusRequestConsumed = {
+                                                if (requestedKeyboardFocusPreviewIdentity ==
+                                                    navigationColumnIdentityForColumn(state, columnIndex)
+                                                ) {
+                                                    requestedKeyboardFocusPreviewIdentity = null
+                                                }
+                                            },
+                                            keyboardShortcutsEnabled = fileShortcutsEnabled,
+                                            onKeyboardFocusedItemChanged = { item ->
+                                                if (isStructuredPreview) return@StructuredTreePreviewColumn
+                                                val sourceIdentity = navigationColumnIdentityForColumn(state, columnIndex)
+                                                keyboardStructuredPreviewTarget = item
+                                                    ?.takeIf { it.isDirectory }
+                                                    ?.let { structuredItem ->
+                                                        sourceIdentity?.let { identity ->
+                                                            KeyboardStructuredPreviewTarget(
+                                                                format = column.format,
+                                                                itemPath = structuredItem.path,
+                                                                itemTitle = structuredItem.name,
+                                                                sourceColumnIdentity = identity
+                                                            )
+                                                        }
+                                                    }
+                                            },
+                                            onOpenStructuredItem = openStructuredColumn
                                         )
                                     }
                                     is ColumnType.Terminal -> {
                                         LocalTerminalColumn(
                                             path = column.path,
-                                            history = column.history,
-                                            commandHistory = column.commandHistory,
+                                            outputHistory = state.terminalStates[column.path]?.outputHistory ?: emptyList(),
                                             dimensions = dimensions,
                                             shape = columnShape,
-                                            onStateChange = { newHistory, newCmdHistory ->
-                                                val identity = stableColumnIdentity ?: return@TerminalColumn
+                                            onStateChange = { newHistory ->
+                                                val identity = stableColumnIdentity ?: return@LocalTerminalColumn
                                                 updateTerminalNavigationTransition(
                                                     state = state,
                                                     terminalIdentity = identity,
-                                                    outputHistory = newHistory,
-                                                    commandHistory = newCmdHistory
+                                                    outputHistory = newHistory
                                                 )?.let { nextState ->
                                                     requestFinderState(nextState)
                                                 }
 
                                                 coroutineScope.launch {
-                                                    database.updateTerminalState(column.path, newHistory, newCmdHistory)
+                                                    database.updateTerminalState(column.path, newHistory)
                                                 }
                                             },
                                             onClose = {
@@ -2758,68 +3336,28 @@ fun ColumnFinder(
                                         )
                                     }
                                     }
-                                }
-                            }
-                        }
-
-                        if (canResizeAfterColumn) {
-                            stableColumnIdentity?.let { identity ->
-                                ColumnResizeHandle(
-                                    identity = identity,
-                                    modifier = Modifier
-                                        .width(columnResizeHandleWidth)
-                                        .fillMaxHeight()
-                                        .padding(vertical = columnPadding),
-                                    onDragStart = { resizingColumnIdentity = identity },
-                                    onDragEnd = {
-                                        if (resizingColumnIdentity == identity) resizingColumnIdentity = null
-                                    },
-                                    onResize = { deltaWidthDp ->
-                                        val key = navigationColumnWidthKey(identity)
-                                        val currentWidth = columnWidthOverrides[key]
-                                            ?: normalColumnWidth.value
-                                        val nextWidth = (currentWidth + deltaWidthDp)
-                                            .coerceIn(MIN_COLUMN_WIDTH_DP, MAX_COLUMN_WIDTH_DP)
-                                        if (nextWidth != currentWidth) {
-                                            columnWidthOverrides = columnWidthOverrides + (key to nextWidth)
-                                        }
                                     }
-                                )
-                            }
-                        }
-
-                        if (displayIndex == displayColumns.lastIndex &&
-                            isPreviewColumn && stableColumnIdentity != null && !isExpandedColumn
-                        ) {
-                            ColumnResizeHandle(
-                                identity = stableColumnIdentity,
-                                modifier = Modifier
-                                    .width(columnResizeHandleWidth)
-                                    .fillMaxHeight()
-                                    .padding(vertical = columnPadding),
-                                verticalInset = columnCornerRadius,
-                                onDragStart = { resizingColumnIdentity = stableColumnIdentity },
-                                onDragEnd = {
-                                    if (resizingColumnIdentity == stableColumnIdentity) resizingColumnIdentity = null
-                                },
-                                onResize = { deltaWidthDp ->
-                                    val key = navigationColumnWidthKey(stableColumnIdentity)
-                                    val currentWidth = columnWidthOverrides[key]
-                                        ?: normalColumnWidth.value
-                                    val nextWidth = (currentWidth + deltaWidthDp)
-                                        .coerceIn(MIN_COLUMN_WIDTH_DP, MAX_COLUMN_WIDTH_DP)
-                                    if (nextWidth != currentWidth) {
-                                        columnWidthOverrides = columnWidthOverrides + (key to nextWidth)
-                                        coroutineScope.launch {
-                                            withFrameNanos { }
-                                            scrollState.scrollTo(
-                                                scrollState.value +
-                                                    with(density) { (nextWidth - currentWidth).dp.toPx() }.toInt()
+                                    if (canShowColumnResizeStrip) {
+                                        resizeHandleIdentity?.let { identity ->
+                                            ColumnResizeHandle(
+                                                identity = identity,
+                                                modifier = Modifier
+                                                    .align(Alignment.CenterEnd)
+                                                    .fillMaxHeight()
+                                                    .width(columnResizeHandleWidth)
+                                                    .clip(columnShape),
+                                                scrollProgress = scrollIndicatorPath?.let(directoryScrollProgress::get),
+                                                onScrollToFraction = scrollIndicatorPath?.let(directoryScrollControllers::get) ?: {},
+                                                onDragStart = { resizingColumnIdentity = identity },
+                                                onDragEnd = {
+                                                    if (resizingColumnIdentity == identity) resizingColumnIdentity = null
+                                                },
+                                                onResize = resizeColumnAtEdge
                                             )
                                         }
                                     }
                                 }
-                            )
+                            }
                         }
 
                     }
@@ -2839,12 +3377,77 @@ fun ColumnFinder(
                     }
                 }
             }
+                if (showSelectedFilesDialog) {
+                    // selected files panel stays under the action bar
+                    VirtualSelectionPanel(
+                        itemPaths = selectionPanelItemPaths,
+                        selectedFiles = selectedFiles,
+                        pendingPaths = selectionPanelPendingPaths,
+                        basePathLabel = fileSystemProvider.displayPathWithHomeAlias(selectionPanelBasePath),
+                        fileSystemProvider = fileSystemProvider,
+                        dimensions = dimensions,
+                        shape = MaterialTheme.shapes.large,
+                        onItemGesture = { item, additive, rangeSelect, orderedPaths ->
+                            val update = applySelectionGesture(
+                                currentPaths = selectedFiles,
+                                anchor = selectionAnchor,
+                                directoryPath = VIRTUAL_SELECTION_PATH,
+                                targetPath = item.path,
+                                orderedPaths = orderedPaths,
+                                additive = additive,
+                                rangeSelect = rangeSelect
+                            )
+                            val removedPending = selectionPanelPendingPaths intersect
+                                (selectedFiles - update.selectedPaths)
+                            selectedFiles = update.selectedPaths
+                            selectionAnchor = update.anchor
+                            if (removedPending.isNotEmpty()) {
+                                selectionPanelPendingPaths = selectionPanelPendingPaths - removedPending
+                                trashSelectionPanelPending(removedPending)
+                            }
+                            isActionBarVisible = selectedFiles.isNotEmpty()
+                        },
+                        onSelectAllItems = { paths ->
+                            selectedFiles = selectAllPaths(paths)
+                            selectionAnchor = paths.firstOrNull()?.let { itemPath ->
+                                SelectionAnchor(VIRTUAL_SELECTION_PATH, itemPath)
+                            }
+                            isActionBarVisible = selectedFiles.isNotEmpty()
+                        },
+                        onClearSelection = {
+                            val pending = selectionPanelPendingPaths
+                            selectedFiles = emptySet()
+                            selectionAnchor = null
+                            selectionPanelPendingPaths = emptySet()
+                            isActionBarVisible = false
+                            trashSelectionPanelPending(pending)
+                        },
+                        onOpenDirectory = { path ->
+                            showSelectedFilesDialog = false
+                            openDirectoryRoot(path)
+                        },
+                        onFileShortcut = handleFileShortcut,
+                        onClose = closeSelectionPanel
+                    )
+                }
             }
             }
             Surface(
-                modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter),
+                modifier = Modifier.fillMaxWidth(),
                 color = MaterialTheme.colorScheme.surfaceVariant
             ) {
+                Column {
+                StateMinimap(
+                    state = state,
+                    activePath = activePath,
+                    focusedTreeId = focusedTreeId,
+                    selectedTargetColumnIdentity = selectedTargetColumnIdentity,
+                    expandedPreviewIdentity = expandedPreviewIdentity,
+                    columnWidthOverrides = columnWidthOverrides,
+                    expandedWidthUnit = minimapExpandedWidthUnit,
+                    dimensions = dimensions,
+                    onColumnClick = activateMinimapColumn
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2910,8 +3513,67 @@ fun ColumnFinder(
                             modifier = Modifier.size(dimensions.headerIconSize)
                         )
                     }
+                    IconButton(
+                        onClick = { showThemeDialog = true },
+                        modifier = Modifier.size(dimensions.headerButtonSize)
+                    ) {
+                        Icon(
+                            Icons.Filled.Settings,
+                            contentDescription = "Choose theme",
+                            modifier = Modifier.size(dimensions.headerIconSize)
+                        )
+                    }
+                }
+
+                SqliteDatabaseBar(
+                    state = activeSqliteEditorState,
+                    dimensions = dimensions,
+                    onAction = requestSqliteEditorAction
+                )
                 }
             }
+            }
+            if (showThemeDialog) {
+                AlertDialog(
+                    onDismissRequest = { showThemeDialog = false },
+                    title = { Text("Theme") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            AppTheme.entries.forEach { themeOption ->
+                                TextButton(
+                                    onClick = {
+                                        if (settings.theme != themeOption.id) {
+                                            persistSettings(settings.copy(theme = themeOption.id))
+                                        }
+                                        showThemeDialog = false
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                        tint = if (themeOption == currentTheme) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            Color.Transparent
+                                        }
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(themeOption.label)
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {},
+                    dismissButton = {
+                        TextButton(onClick = { showThemeDialog = false }) {
+                            Text("Close")
+                        }
+                    }
+                )
+            }
+
             SnackbarHost(
                 hostState = snackbarHostState,
                 modifier = Modifier.align(Alignment.BottomCenter)

@@ -183,6 +183,7 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
     actual fun extractArchives(sources: List<String>): FileOperationResult {
         var successful = 0
         val failures = mutableListOf<FileOperationFailure>()
+        val warnings = mutableListOf<String>()
         val affectedDirectories = linkedSetOf<String>()
 
         sources.distinct().forEach { sourceText ->
@@ -205,8 +206,29 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
             val archiveName = source.fileName.toString()
             val destinationName = archiveName.dropLast(4).ifBlank { "Archive" }
             val destination = parent.resolve(destinationName)
-            if (exists(destination)) {
-                failures += FileOperationFailure(sourceText, "Extraction folder already exists: $destination")
+            val topLevelNames = runCatching {
+                ZipFile(source.toFile()).use { zipFile ->
+                    val names = mutableSetOf<String>()
+                    val entries = zipFile.entries()
+                    while (entries.hasMoreElements()) {
+                        val entryName = entries.nextElement().name.replace('\\', '/')
+                        val firstSegment = entryName.split('/').firstOrNull { it.isNotEmpty() }
+                        if (firstSegment != null) names += firstSegment
+                    }
+                    names
+                }
+            }.getOrNull()
+            if (topLevelNames == null) {
+                failures += FileOperationFailure(sourceText, "Could not read archive")
+                return@forEach
+            }
+            val extractionTarget = if (topLevelNames.size == 1) {
+                parent.resolve(topLevelNames.single())
+            } else {
+                destination
+            }
+            if (exists(extractionTarget)) {
+                failures += FileOperationFailure(sourceText, "Extraction target already exists: $extractionTarget")
                 return@forEach
             }
             val staging = uniqueSibling(destination, ".katana-extract")
@@ -241,10 +263,17 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
                         }
                     }
                 }
-                Files.move(staging, destination)
+                val extractedItems = Files.list(staging).use { items -> items.toList() }
+                if (extractedItems.size == 1) {
+                    Files.move(extractedItems.single(), extractionTarget)
+                    Files.deleteIfExists(staging)
+                } else {
+                    Files.move(staging, destination)
+                }
                 successful++
             } catch (exception: Exception) {
                 runCatching { deletePermanently(staging) }
+                    .onFailure { warnings += "Could not remove temporary extraction data at $staging" }
                 failures += FileOperationFailure(
                     sourceText,
                     "Could not extract archive: ${exception.message ?: exception::class.simpleName}"
@@ -257,6 +286,7 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
             successful = successful,
             failed = failures.size,
             failures = failures,
+            warnings = warnings,
             affectedDirectories = affectedDirectories
         )
     }
@@ -331,10 +361,12 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
             FileOperationResult(
                 operation = "ARCHIVE",
                 successful = archiveSources.size,
-                affectedDirectories = setOf(destination.toString())
+                affectedDirectories = setOf(destination.toString()),
+                pathMappings = mapOf("" to archivePath.toString())
             )
         } catch (exception: Exception) {
-            runCatching { Files.deleteIfExists(temporaryPath) }
+            val cleanupWarning = runCatching { Files.deleteIfExists(temporaryPath) }
+                .exceptionOrNull()
             FileOperationResult(
                 operation = "ARCHIVE",
                 failed = 1,
@@ -342,6 +374,9 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
                     FileOperationFailure(
                         message = "Could not create archive: ${exception.message ?: exception::class.simpleName}"
                     )
+                ),
+                warnings = listOfNotNull(
+                    cleanupWarning?.let { "Could not remove temporary archive data at $temporaryPath" }
                 )
             )
         }
@@ -554,11 +589,26 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
                     affectedDirectories = setOf(parent.toString())
                 )
             } else {
-                failedResult("CREATE", listOf(outcome.error))
+                FileOperationResult(
+                    operation = "CREATE",
+                    failed = 1,
+                    failures = listOf(FileOperationFailure(message = outcome.error)),
+                    warnings = outcome.warnings
+                )
             }
         } catch (error: Exception) {
-            runCatching { deletePermanently(staging) }
-            failedResult("CREATE", listOf(error.message ?: "Could not create $destination"))
+            val cleanupWarning = runCatching { deletePermanently(staging) }
+                .exceptionOrNull()
+            FileOperationResult(
+                operation = "CREATE",
+                failed = 1,
+                failures = listOf(
+                    FileOperationFailure(message = error.message ?: "Could not create $destination")
+                ),
+                warnings = listOfNotNull(
+                    cleanupWarning?.let { "Could not remove temporary creation data at $staging" }
+                )
+            )
         }
     }
 
@@ -604,58 +654,38 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
         }
 
         val staging = uniqueSibling(destination, ".katana-stage")
-        var sourceWasMoved = false
-        var sourceQuarantine: Path? = null
         try {
-            if (move) {
-                sourceWasMoved = runCatching {
-                    movePath(source, staging)
-                    true
-                }.getOrDefault(false)
-            }
-            if (!sourceWasMoved) {
-                copyPath(source, staging)
-                if (manifest(source) != manifest(staging)) {
-                    deletePermanently(staging)
-                    return TransferOutcome(error = "Copy verification failed for $source")
-                }
-                if (move) {
-                    sourceQuarantine = uniqueSibling(source, ".katana-source")
-                    try {
-                        movePath(source, sourceQuarantine)
-                    } catch (error: Exception) {
-                        deletePermanently(staging)
-                        return TransferOutcome(
-                            error = error.message ?: "Could not stage move source: $source"
-                        )
-                    }
-                }
+            copyPath(source, staging)
+            if (manifest(source) != manifest(staging)) {
+                deletePermanently(staging)
+                return TransferOutcome(error = "Copy verification failed for $source")
             }
 
             val publish = publishStaging(staging, destination, replaceExisting)
             if (publish.error != null) {
-                rollbackStaging(source, staging, sourceWasMoved)
-                sourceQuarantine?.let { quarantine ->
-                    if (exists(quarantine)) runCatching { movePath(quarantine, source) }
-                }
-                return publish
+                val rollbackWarnings = rollbackStaging(source, staging, sourceWasMoved = false)
+                return publish.copy(warnings = publish.warnings + rollbackWarnings)
             }
 
             val warnings = publish.warnings.toMutableList()
-            if (sourceQuarantine != null && exists(sourceQuarantine)) {
+            if (move) {
                 try {
-                    deletePermanently(sourceQuarantine)
-                } catch (_: Exception) {
-                    warnings += "Move succeeded, but source staging cleanup failed: $sourceQuarantine"
+                    deletePermanently(source)
+                } catch (error: Exception) {
+                    return TransferOutcome(
+                        destination = destination,
+                        error = error.message ?: "Could not remove source after publishing: $source",
+                        warnings = warnings
+                    )
                 }
             }
             return TransferOutcome(destination = destination, warnings = warnings)
         } catch (error: Exception) {
-            rollbackStaging(source, staging, sourceWasMoved)
-            sourceQuarantine?.let { quarantine ->
-                if (exists(quarantine)) runCatching { movePath(quarantine, source) }
-            }
-            return TransferOutcome(error = error.message ?: "Operation failed for $source")
+            val rollbackWarnings = rollbackStaging(source, staging, sourceWasMoved = false)
+            return TransferOutcome(
+                error = error.message ?: "Operation failed for $source",
+                warnings = rollbackWarnings
+            )
         }
     }
 
@@ -663,14 +693,28 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
         var backup: Path? = null
         try {
             if (exists(destination)) {
-                if (!replaceExisting) return TransferOutcome(error = "Destination already exists: $destination")
+                if (!replaceExisting) {
+                    val cleanupWarnings = cleanupTemporaryPath(staging)
+                    return TransferOutcome(
+                        error = "Destination already exists: $destination",
+                        warnings = cleanupWarnings
+                    )
+                }
                 backup = uniqueSibling(destination, ".katana-backup")
                 movePath(destination, backup)
             }
             movePath(staging, destination)
         } catch (error: Exception) {
-            if (backup != null && exists(backup)) runCatching { movePath(backup, destination) }
-            return TransferOutcome(error = error.message ?: "Could not publish $destination")
+            val warnings = mutableListOf<String>()
+            if (backup != null && exists(backup)) {
+                runCatching { movePath(backup, destination) }
+                    .onFailure { warnings += "Could not restore backup at $backup" }
+            }
+            warnings += cleanupTemporaryPath(staging)
+            return TransferOutcome(
+                error = error.message ?: "Could not publish $destination",
+                warnings = warnings
+            )
         }
 
         if (backup == null) return TransferOutcome(destination = destination)
@@ -685,10 +729,24 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
         }
     }
 
-    private fun rollbackStaging(source: Path, staging: Path, sourceWasMoved: Boolean) {
-        if (!exists(staging)) return
-        if (sourceWasMoved) runCatching { movePath(staging, source) }
-        else runCatching { deletePermanently(staging) }
+    private fun rollbackStaging(source: Path, staging: Path, sourceWasMoved: Boolean): List<String> {
+        if (!exists(staging)) return emptyList()
+        return if (sourceWasMoved) {
+            runCatching { movePath(staging, source) }
+                .exceptionOrNull()
+                ?.let { listOf("Could not restore staged data at $staging") }
+                .orEmpty()
+        } else {
+            cleanupTemporaryPath(staging)
+        }
+    }
+
+    private fun cleanupTemporaryPath(path: Path): List<String> {
+        if (!exists(path)) return emptyList()
+        return runCatching { deletePermanently(path) }
+            .exceptionOrNull()
+            ?.let { listOf("Could not remove temporary data at $path") }
+            .orEmpty()
     }
 
     private fun rollbackRenames(staged: Map<Path, Path>, committed: Map<Path, Path>): List<String> {

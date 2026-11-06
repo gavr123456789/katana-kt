@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -19,8 +20,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -63,13 +67,15 @@ import dev.befrvnk.composetty.TerminalSession
 import dev.befrvnk.composetty.TerminalSnapshot
 import dev.befrvnk.composetty.TerminalTheme
 import dev.befrvnk.composetty.TerminalTextStyle
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 @Composable
 actual fun LocalTerminalColumn(
     path: String,
-    history: List<String>,
-    commandHistory: List<String>,
-    onStateChange: (List<String>, List<String>) -> Unit,
+    outputHistory: List<String>,
+    onStateChange: (List<String>) -> Unit,
     onClose: () -> Unit,
     dimensions: UiDimensions,
     shape: Shape,
@@ -98,12 +104,23 @@ actual fun LocalTerminalColumn(
     val clipboardManager = LocalClipboardManager.current
     val focusRequester = remember { FocusRequester() }
     val session = remember(path) {
-        runCatching { LocalPtyTerminalSessionFactory().create(path, theme) }.getOrNull()
+        runCatching { LocalPtyTerminalSessionFactory().create(path, theme) }.getOrNull()?.let { delegate ->
+            val capturingSession = CapturingTerminalSession(delegate, outputHistory)
+            capturingSession.restoreOutput(outputHistory)
+            capturingSession
+        }
     }
 
     DisposableEffect(session) {
         onDispose {
             session?.close()
+        }
+    }
+
+    val latestOnStateChange by rememberUpdatedState(onStateChange)
+    LaunchedEffect(session) {
+        session?.output?.collect { output ->
+            latestOnStateChange(output)
         }
     }
 
@@ -135,6 +152,22 @@ actual fun LocalTerminalColumn(
                         style = MaterialTheme.typography.titleSmall.copy(fontSize = dimensions.headerTextSize)
                     )
 
+                    WithTooltip("Clear terminal") {
+                        IconButton(
+                            onClick = {
+                                session?.clear()
+                                onStateChange(emptyList())
+                            },
+                            modifier = Modifier.size(dimensions.headerButtonSize)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DeleteSweep,
+                                contentDescription = "Clear Terminal",
+                                modifier = Modifier.size(dimensions.headerIconSize)
+                            )
+                        }
+                    }
+
                     WithTooltip("Close terminal") {
                         IconButton(
                             onClick = onClose,
@@ -153,24 +186,26 @@ actual fun LocalTerminalColumn(
             HorizontalDivider()
 
             if (session == null) {
-                TerminalColumn(
-                    path = path,
-                    history = history,
-                    commandHistory = commandHistory,
-                    onStateChange = onStateChange,
-                    onClose = onClose,
-                    dimensions = dimensions,
-                    shape = shape,
-                    modifier = Modifier.weight(1f)
-                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize()
+                        .padding(16.dp)
+                ) {
+                    Text(
+                        text = "Terminal is not supported here",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
             } else {
+                val activeSession = session
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
                         .focusRequester(focusRequester)
                         .focusable()
-                        .onPreviewKeyEvent { event -> handleTerminalKeyEvent(session, event) }
+                        .onPreviewKeyEvent { event -> handleTerminalKeyEvent(activeSession, event) }
                         .pointerInput(Unit) {
                             awaitPointerEventScope {
                                 while (true) {
@@ -188,12 +223,12 @@ actual fun LocalTerminalColumn(
                             .focusProperties { canFocus = false }
                     ) {
                         GhosttyTerminal(
-                            session = session,
+                            session = activeSession,
                             theme = theme,
                             textStyle = textStyle,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .dragSelectTerminalText(session, cellSize, clipboardManager)
+                                .dragSelectTerminalText(activeSession, cellSize, clipboardManager)
                         )
                     }
                 }
@@ -248,6 +283,39 @@ private fun Offset.toTerminalCell(
 }
 
 
+private class CapturingTerminalSession(
+    private val delegate: TerminalSession,
+    initialOutput: List<String>
+) : TerminalSession by delegate {
+    private val buffer = StringBuilder()
+    private val mutableOutput = MutableStateFlow(initialOutput)
+    val output: StateFlow<List<String>> = mutableOutput.asStateFlow()
+
+    override fun receive(bytes: ByteArray) {
+        delegate.receive(bytes)
+        buffer.append(bytes.decodeToString())
+        if (buffer.length > MaxTerminalHistoryCharacters) {
+            buffer.delete(0, buffer.length - MaxTerminalHistoryCharacters)
+        }
+        mutableOutput.value = buffer
+            .toString()
+            .split("\n")
+            .map { it.trimEnd('\r') }
+            .takeLast(MaxTerminalHistoryLines)
+    }
+
+    fun restoreOutput(history: List<String>) {
+        if (history.isEmpty()) return
+        delegate.receive(history.joinToString("\n").encodeToByteArray())
+    }
+
+    fun clear() {
+        delegate.receive(ClearTerminalSequence.encodeToByteArray())
+        buffer.clear()
+        mutableOutput.value = emptyList()
+    }
+}
+
 private fun handleTerminalKeyEvent(
     session: TerminalSession,
     event: KeyEvent
@@ -256,7 +324,12 @@ private fun handleTerminalKeyEvent(
     if (event.type != KeyEventType.KeyDown && event.type != KeyEventType.KeyUp) return false
 
     if (event.type == KeyEventType.KeyDown) {
-        session.sendKey(terminalEvent)
+        val text = event.textCharacter()
+        if (!event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed && text != null) {
+            session.sendText(text)
+        } else {
+            session.sendKey(terminalEvent)
+        }
     }
     return true
 }
@@ -419,4 +492,16 @@ private fun unshiftedCodepoint(key: Key): Int = when (key) {
     Key.Period -> '.'.code
     Key.Slash -> '/'.code
     else -> 0
+}
+
+private const val MaxTerminalHistoryCharacters = 200_000
+private const val MaxTerminalHistoryLines = 2_000
+private const val ClearTerminalSequence = "\u001b[2J\u001b[H"
+
+private fun KeyEvent.textCharacter(): String? {
+    val codepoint = utf16CodePoint
+    if (codepoint < 0x20 || codepoint == 0x7f) return null
+    if (codepoint in 0xd800..0xdfff) return null
+    if (codepoint > 0x10ffff) return null
+    return String(Character.toChars(codepoint))
 }

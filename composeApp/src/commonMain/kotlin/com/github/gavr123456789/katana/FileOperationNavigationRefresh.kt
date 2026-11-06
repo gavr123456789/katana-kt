@@ -2,6 +2,9 @@ package com.github.gavr123456789.katana
 
 import com.github.gavr123456789.katana.data.DirectorySortPreference
 import com.github.gavr123456789.katana.models.ColumnData
+import com.github.gavr123456789.katana.models.isStructuredTreeFile
+import com.github.gavr123456789.katana.models.structuredPreviewColumnForFile
+import com.github.gavr123456789.katana.models.structuredPreviewSourcePath
 import com.github.gavr123456789.katana.models.ColumnType
 import com.github.gavr123456789.katana.models.FileSystemItem
 import com.github.gavr123456789.katana.models.FinderState
@@ -12,7 +15,9 @@ import com.github.gavr123456789.katana.utils.getParentPath
 import com.github.gavr123456789.katana.utils.isAudioFile
 import com.github.gavr123456789.katana.utils.isVideoFile
 import com.github.gavr123456789.katana.utils.isImageFile
+import com.github.gavr123456789.katana.utils.isEpubFile
 import com.github.gavr123456789.katana.utils.isPdfFile
+import com.github.gavr123456789.katana.utils.isSqliteFile
 import com.github.gavr123456789.katana.utils.isTextFile
 import com.github.gavr123456789.katana.utils.sortItems
 
@@ -30,13 +35,26 @@ fun rebuildAffectedNavigationTrees(
     return state.navigationTrees.mapNotNull { tree ->
         val rootColumn = tree.columns.firstOrNull() ?: return@mapNotNull null
         val treeAffected = tree.columns.any { column ->
+            val structuredSource = (column as? ColumnType.StructuredPreview)
+                ?.let { structuredPreviewSourcePath(it.path) }
             val columnPath = normalizeDirectoryListingPath(column.path)
-            val parentPath = normalizeDirectoryListingPath(getParentPath(column.path))
-            columnPath in normalizedAffectedDirectories || parentPath in normalizedAffectedDirectories
+            val parentPath = normalizeDirectoryListingPath(
+                structuredSource?.let(::getParentPath) ?: getParentPath(column.path)
+            )
+            columnPath in normalizedAffectedDirectories ||
+                parentPath in normalizedAffectedDirectories ||
+                structuredSource?.let(::normalizeDirectoryListingPath) in normalizedAffectedDirectories
         }
         if (!treeAffected) return@mapNotNull tree
 
         when (rootColumn) {
+            is ColumnType.StructuredPreview -> {
+                val sourcePath = structuredPreviewSourcePath(rootColumn.path)
+                val sourceExists = sourcePath != null &&
+                    listDirectory(normalizeDirectoryListingPath(getParentPath(sourcePath)))
+                        .any { it.path == sourcePath }
+                tree.takeIf { sourceExists }
+            }
             is ColumnType.Directory -> {
                 if (!isDirectory(rootColumn.path)) return@mapNotNull null
 
@@ -93,6 +111,10 @@ fun rebuildAffectedNavigationTrees(
                         isAudioFile(selectedItem) -> ColumnType.AudioPreview(selectedItem.path, selectedItem.name)
                         isVideoFile(selectedItem) -> ColumnType.VideoPreview(selectedItem.path, selectedItem.name)
                         isPdfFile(selectedItem) -> ColumnType.PdfPreview(selectedItem.path, selectedItem.name)
+                        isEpubFile(selectedItem) -> ColumnType.EpubPreview(selectedItem.path, selectedItem.name)
+                        isSqliteFile(selectedItem) -> ColumnType.SqlitePreview(selectedItem.path, selectedItem.name)
+                        isStructuredTreeFile(selectedItem.path) ->
+                            requireNotNull(structuredPreviewColumnForFile(selectedItem.path, selectedItem.name))
                         isTextFile(selectedItem) -> ColumnType.TextEditor(selectedItem.path, selectedItem.name)
                         else -> null
                     } ?: break

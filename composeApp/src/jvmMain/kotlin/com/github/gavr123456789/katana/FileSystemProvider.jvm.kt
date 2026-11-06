@@ -124,22 +124,23 @@ actual class FileSystemProvider {
     actual fun writeText(path: String, text: String): Boolean {
         val target = File(path).toPath().toAbsolutePath().normalize()
         val parent = target.parent ?: return false
+        var temporary: Path? = null
         return try {
             Files.createDirectories(parent)
-            val temporary = parent.resolve(".katana-write-${UUID.randomUUID()}")
+            temporary = parent.resolve(".katana-write-${UUID.randomUUID()}")
             val backup = parent.resolve(".katana-write-backup-${UUID.randomUUID()}")
-            Files.writeString(temporary, text)
+            Files.writeString(requireNotNull(temporary), text)
             var hasBackup = false
             try {
                 if (Files.exists(target)) {
                     moveAtomically(target, backup)
                     hasBackup = true
                 }
-                moveAtomically(temporary, target)
+                moveAtomically(requireNotNull(temporary), target)
                 if (hasBackup) Files.deleteIfExists(backup)
                 true
             } catch (_: Exception) {
-                Files.deleteIfExists(temporary)
+                runCatching { temporary?.let(Files::deleteIfExists) }
                 if (hasBackup && Files.exists(backup)) {
                     Files.deleteIfExists(target)
                     moveAtomically(backup, target)
@@ -147,6 +148,7 @@ actual class FileSystemProvider {
                 false
             }
         } catch (_: Exception) {
+            runCatching { temporary?.let(Files::deleteIfExists) }
             false
         }
     }

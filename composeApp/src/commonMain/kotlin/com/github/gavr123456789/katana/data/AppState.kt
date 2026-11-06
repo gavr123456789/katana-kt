@@ -19,7 +19,6 @@ data class SessionState(
     val activeDirectoryPath: String? = null,
     val expandedPaths: List<String> = emptyList(), // Deprecated, use columns
     val columns: List<SavedColumn> = emptyList(),
-    val terminalHistories: Map<String, List<String>> = emptyMap(),
     val lastActive: Long,
     val tabs: List<String> = emptyList(), // Future use
     val musicPlayerState: MusicPlayerState? = null, // Future use
@@ -34,19 +33,18 @@ data class SessionState(
 
 @Serializable
 enum class SavedColumnType {
-    DIRECTORY, IMAGE, AUDIO, VIDEO, TEXT, PDF, TERMINAL
+    DIRECTORY, IMAGE, AUDIO, VIDEO, TEXT, PDF, SQLITE, EPUB, JSON, STRUCTURED, TERMINAL
 }
 
 @Serializable
 data class SavedColumn(
     val type: SavedColumnType,
     val path: String,
-    val history: List<String> = emptyList(),
-    val commandHistory: List<String> = emptyList(),
     val isPinned: Boolean = false,
     val playbackPositionMs: Long = 0L,
     val selectedItemPath: String? = null,
     val treeId: Long? = null,
+    val structuredFormat: String? = null,
     val widthDp: Float? = null
 )
 

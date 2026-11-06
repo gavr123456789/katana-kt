@@ -28,14 +28,14 @@ class NavigationTreeTransitionTest {
             columnIndex = 1,
             replacementColumns = listOf(replacement),
             replacementSelectedIndices = listOf(-1),
-            terminalStates = mapOf("/first/child" to TerminalData(listOf("ready"), emptyList()))
+            terminalStates = mapOf("/first/child" to TerminalData(listOf("ready")))
         )!!
 
         assertEquals(listOf("/first", "/first/child", "/second", "/second/child"), next.columns.map { it.path })
         assertEquals(listOf(3, -1, 7, 2), next.selectedIndices)
         assertEquals(listOf(41L, 73L), next.navigationTrees.map { it.id })
         assertEquals(true, next.columns[2].isPinned)
-        assertEquals(mapOf("/first/child" to TerminalData(listOf("ready"), emptyList())), next.terminalStates)
+        assertEquals(mapOf("/first/child" to TerminalData(listOf("ready"))), next.terminalStates)
     }
 
     @Test

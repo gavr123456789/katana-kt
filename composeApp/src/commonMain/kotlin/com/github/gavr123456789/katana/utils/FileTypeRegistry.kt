@@ -8,7 +8,10 @@ enum class FileCategory {
     IMAGE,
     AUDIO,
     VIDEO,
-    PDF
+    PDF,
+    SQLITE,
+    EPUB,
+    JSON
 }
 
 /** Icon families retain the richer grouping used by the Compose file list. */
@@ -18,6 +21,7 @@ enum class FileIconCategory {
     AUDIO,
     PDF,
     DOCUMENT,
+    DATABASE,
     TEXT,
     SPREADSHEET,
     PRESENTATION,
@@ -52,6 +56,8 @@ object FileTypeRegistry {
     private val videoPreviewExtensions = setOf("mp4", "avi", "mkv", "mov", "wmv", "flv", "webm")
     private val videoExtensions = videoPreviewExtensions
     private val pdfExtensions = setOf("pdf")
+    private val sqliteExtensions = setOf("db", "sqlite", "sqlite3", "db3")
+    private val epubExtensions = setOf("epub")
     private val textIconExtensions = setOf("txt", "md", "markdown", "log")
     private val spreadsheetExtensions = setOf("xls", "xlsx", "csv")
     private val presentationExtensions = setOf("ppt", "pptx")
@@ -66,6 +72,8 @@ object FileTypeRegistry {
     private val movieGroupExtensions = videoExtensions
     private val musicGroupExtensions = audioIconExtensions
     private val pdfGroupExtensions = pdfExtensions
+    private val sqliteGroupExtensions = sqliteExtensions
+    private val epubGroupExtensions = epubExtensions
     private val documentGroupExtensions = setOf("doc", "docx", "txt", "md", "markdown", "log", "rtf", "odt", "fb2")
     private val spreadsheetGroupExtensions = spreadsheetExtensions
     private val presentationGroupExtensions = presentationExtensions
@@ -105,8 +113,11 @@ object FileTypeRegistry {
             normalized in imagePreviewExtensions -> FileCategory.IMAGE
             normalized in audioPreviewExtensions -> FileCategory.AUDIO
             normalized in videoPreviewExtensions -> FileCategory.VIDEO
+            normalized == "json" -> FileCategory.JSON
             normalized in textExtensions -> FileCategory.TEXT
             normalized in pdfExtensions -> FileCategory.PDF
+            normalized in sqliteExtensions -> FileCategory.SQLITE
+            normalized in epubExtensions -> FileCategory.EPUB
             normalized in documentExtensions -> FileCategory.DOCUMENT
             else -> FileCategory.OTHER
         }
@@ -125,6 +136,8 @@ object FileTypeRegistry {
             normalized in videoExtensions -> FileIconCategory.VIDEO
             normalized in audioIconExtensions -> FileIconCategory.AUDIO
             normalized in pdfExtensions -> FileIconCategory.PDF
+            normalized in sqliteExtensions -> FileIconCategory.DATABASE
+            normalized in epubExtensions -> FileIconCategory.DOCUMENT
             normalized in textIconExtensions -> FileIconCategory.TEXT
             normalized in spreadsheetExtensions -> FileIconCategory.SPREADSHEET
             normalized in presentationExtensions -> FileIconCategory.PRESENTATION
@@ -152,6 +165,8 @@ object FileTypeRegistry {
             normalized in movieGroupExtensions -> "Movies"
             normalized in musicGroupExtensions -> "Music"
             normalized in pdfGroupExtensions -> "PDF Documents"
+            normalized in sqliteGroupExtensions -> "SQLite Databases"
+            normalized in epubGroupExtensions -> "EPUB Documents"
             normalized in documentGroupExtensions -> "Documents"
             normalized in spreadsheetGroupExtensions -> "Spreadsheets"
             normalized in presentationGroupExtensions -> "Presentations"
@@ -173,7 +188,7 @@ object FileTypeRegistry {
     fun isMarkdown(path: String): Boolean = extension(path) in MARKDOWN_EXTENSIONS
 
     private val PREVIEWABLE_CATEGORIES =
-        setOf(FileCategory.IMAGE, FileCategory.AUDIO, FileCategory.VIDEO, FileCategory.TEXT, FileCategory.PDF)
+        setOf(FileCategory.IMAGE, FileCategory.AUDIO, FileCategory.VIDEO, FileCategory.TEXT, FileCategory.PDF, FileCategory.SQLITE, FileCategory.EPUB, FileCategory.JSON)
     private val MEDIA_CATEGORIES = setOf(FileCategory.IMAGE, FileCategory.AUDIO, FileCategory.VIDEO)
     private val MARKDOWN_EXTENSIONS = setOf("md", "markdown")
 }

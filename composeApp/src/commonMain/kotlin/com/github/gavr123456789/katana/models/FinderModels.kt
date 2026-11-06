@@ -36,18 +36,23 @@ sealed class ColumnType {
     data class VideoPreview(override val path: String, val fileName: String, override val isPinned: Boolean = false) : ColumnType()
     data class TextEditor(override val path: String, val fileName: String, override val isPinned: Boolean = false) : ColumnType()
     data class PdfPreview(override val path: String, val fileName: String, override val isPinned: Boolean = false) : ColumnType()
+    data class EpubPreview(override val path: String, val fileName: String, override val isPinned: Boolean = false) : ColumnType()
+    data class SqlitePreview(override val path: String, val fileName: String, override val isPinned: Boolean = false) : ColumnType()
+    data class StructuredPreview(
+        val format: String,
+        override val path: String,
+        val fileName: String,
+        override val isPinned: Boolean = false
+    ) : ColumnType()
     data class Terminal(
         override val path: String,
-        val history: List<String> = emptyList(),
-        val commandHistory: List<String> = emptyList(),
         override val isPinned: Boolean = false
     ) : ColumnType()
 }
 
 @Serializable
 data class TerminalData(
-    val outputHistory: List<String> = emptyList(),
-    val commandHistory: List<String> = emptyList()
+    val outputHistory: List<String> = emptyList()
 )
 
 enum class ClipboardMode {
@@ -266,6 +271,9 @@ private fun treeColumnIdentity(column: ColumnType): String = when (column) {
     is ColumnType.VideoPreview -> "video:${column.path}"
     is ColumnType.TextEditor -> "text:${column.path}"
     is ColumnType.PdfPreview -> "pdf:${column.path}"
+    is ColumnType.EpubPreview -> "epub:${column.path}"
+    is ColumnType.SqlitePreview -> "sqlite:${column.path}"
+    is ColumnType.StructuredPreview -> "structured:${column.format}:${column.path}"
     is ColumnType.Terminal -> "terminal:${column.path}"
 }
 
@@ -353,6 +361,9 @@ private fun copyColumnPinned(column: ColumnType, isPinned: Boolean): ColumnType 
     is ColumnType.VideoPreview -> column.copy(isPinned = isPinned)
     is ColumnType.TextEditor -> column.copy(isPinned = isPinned)
     is ColumnType.PdfPreview -> column.copy(isPinned = isPinned)
+    is ColumnType.EpubPreview -> column.copy(isPinned = isPinned)
+    is ColumnType.SqlitePreview -> column.copy(isPinned = isPinned)
+    is ColumnType.StructuredPreview -> column.copy(isPinned = isPinned)
     is ColumnType.Terminal -> column.copy(isPinned = isPinned)
 }
 
@@ -489,6 +500,16 @@ fun dirtyEditorPathsRemoved(
 ): List<String> = currentEditorPaths
     .distinct()
     .filter { it in dirtyEditorPaths && it !in nextEditorPaths }
+
+/** Appends a new navigation tree root while keeping all existing trees untouched. */
+fun appendNavigationTreeRoot(state: FinderState, root: ColumnType.Directory): FinderState {
+    val nextTree = NavigationTreeState(
+        id = (state.navigationTrees.maxOfOrNull { it.id } ?: 0L) + 1L,
+        columns = listOf(root.copy(isPinned = state.navigationTrees.isNotEmpty())),
+        selectedIndices = listOf(-1)
+    )
+    return state.copyWithNavigationTrees(state.navigationTrees + nextTree)
+}
 
 /** Replaces the last navigation tree root while retaining preceding trees and their selections. */
 fun replaceLastNavigationTreeRoot(state: FinderState, root: ColumnType.Directory): FinderState {

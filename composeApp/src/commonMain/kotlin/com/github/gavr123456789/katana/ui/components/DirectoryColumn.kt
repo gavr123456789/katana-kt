@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Terminal
@@ -54,9 +55,11 @@ import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.github.gavr123456789.katana.FileSystemProvider
 import com.github.gavr123456789.katana.isMacOS
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.github.gavr123456789.katana.models.navigationTreeIndexForKey
@@ -64,6 +67,7 @@ import com.github.gavr123456789.katana.models.FileKeyboardCommand
 import com.github.gavr123456789.katana.models.fileKeyboardCommand
 import com.github.gavr123456789.katana.models.selectAllPaths
 import com.github.gavr123456789.katana.models.ColumnData
+import com.github.gavr123456789.katana.models.isStructuredTreePath
 import com.github.gavr123456789.katana.models.DirectoryKeyboardTarget
 import com.github.gavr123456789.katana.models.directoryGroupingLayout
 import com.github.gavr123456789.katana.models.nextDirectoryKeyboardTarget
@@ -75,6 +79,7 @@ import com.github.gavr123456789.katana.models.FileSystemItem
 import com.github.gavr123456789.katana.models.SortOrder
 import com.github.gavr123456789.katana.models.SortType
 import com.github.gavr123456789.katana.utils.getFileIcon
+import com.github.gavr123456789.katana.utils.getCurrentTimeMillis
 import com.github.gavr123456789.katana.utils.getFileName
 import com.github.gavr123456789.katana.utils.isLetterCodePoint
 import com.github.gavr123456789.katana.ui.UiDimensions
@@ -115,7 +120,7 @@ private fun formatDirectoryItemSize(sizeBytes: Long): String {
 private suspend fun recursiveDirectoryItemSizes(
     items: List<FileSystemItem>,
     rootPath: String,
-    fileSystemProvider: FileSystemProvider
+    fileSystemProvider: FileSystemProvider?
 ): Map<String, Long> = withContext(Dispatchers.Default) {
     val sizes = mutableMapOf<String, Long>()
     val directoryContents = mutableMapOf(rootPath to items)
@@ -135,7 +140,7 @@ private suspend fun recursiveDirectoryItemSizes(
         context.ensureActive()
         val (directoryPath, depth) = pendingDirectories.removeAt(pendingDirectories.lastIndex)
         if (!visitedDirectories.add(normalizeSizePath(directoryPath))) continue
-        val children = fileSystemProvider.listFiles(directoryPath)
+        val children = fileSystemProvider?.listFiles(directoryPath).orEmpty()
         directoryContents[directoryPath] = children
         directoryScanOrder += directoryPath
         children.forEach { child ->
@@ -197,12 +202,14 @@ private fun printableCharacter(event: KeyEvent): String? {
 @Composable
 fun DirectoryColumn(
     columnData: ColumnData,
-    fileSystemProvider: FileSystemProvider,
+    fileSystemProvider: FileSystemProvider?,
     cachedRecursiveDirectorySizes: Map<String, Long>,
     onRecursiveDirectorySizesCalculated: (Map<String, Long>) -> Unit,
     columnTitle: String = getFileName(columnData.path),
+    columnSubtitle: String? = null,
     selectedIndex: Int,
     selectedFiles: Set<String>,
+    pendingItemPaths: Set<String> = emptySet(),
     isSelectionSuppressed: Boolean,
     isSortBarVisible: Boolean,
     isTargetSelected: Boolean,
@@ -214,12 +221,14 @@ fun DirectoryColumn(
     onKeyboardFocusGained: () -> Unit,
     onKeyboardFocusLeft: () -> Unit,
     onKeyboardFocusedItemChanged: (FileSystemItem?) -> Unit,
+    onKeyboardNavigateRight: (FileSystemItem) -> Boolean = { false },
     fileShortcutsEnabled: Boolean,
     onFileShortcut: (FileKeyboardCommand) -> Unit,
     onTreeShortcut: (Int) -> Boolean,
     onItemClick: (Int, FileSystemItem, Boolean) -> Unit,
     onItemSelectionClick: (FileSystemItem, Boolean, Boolean) -> Unit,
     onItemRightClick: (FileSystemItem) -> Unit,
+    onItemDoubleClick: (FileSystemItem) -> Unit,
     onActivateDirectory: () -> Unit,
     onSelectAllItems: (List<String>) -> Unit,
     onClearSelection: () -> Unit,
@@ -231,12 +240,15 @@ fun DirectoryColumn(
     onTreeDragChanged: (Int, Float, Boolean) -> Unit,
     onCopyColumn: () -> Unit,
     onOpenTerminal: () -> Unit,
+    onOpenNativeTerminal: () -> Unit,
     onCloseColumn: () -> Unit,
     canCloseTree: Boolean,
     onSortChange: (SortType) -> Unit,
     collapsedGroupTitles: Set<String>,
     onCollapsedGroupTitlesChange: (Set<String>) -> Unit,
     onScrollHorizontally: (Float) -> Unit,
+    onScrollProgressChange: (Float?) -> Unit = {},
+    onScrollControllerChange: (((Float) -> Unit)?) -> Unit = {},
     onRequestDirectoryAccess: (() -> Unit)? = null,
     isLoading: Boolean = false
 ) {
@@ -267,6 +279,11 @@ fun DirectoryColumn(
     LaunchedEffect(columnData.path, itemSizeSnapshot, cachedVisibleItemSizes, isSizeSortActive) {
         recursiveItemSizes = null
         if (!isSizeSortActive) {
+            isCalculatingItemSizes = false
+            return@LaunchedEffect
+        }
+        if (isStructuredTreePath(columnData.path)) {
+            recursiveItemSizes = columnData.items.associate { it.path to it.size }
             isCalculatingItemSizes = false
             return@LaunchedEffect
         }
@@ -336,7 +353,7 @@ fun DirectoryColumn(
     val displayedItems = remember(displayedEntries) { displayedEntries.map { it.item } }
     var emptyDirectories by remember(columnData.path) { mutableStateOf(emptySet<String>()) }
     LaunchedEffect(columnData.path, columnData.items, isLoading) {
-        if (isLoading) {
+        if (isLoading || isStructuredTreePath(columnData.path)) {
             emptyDirectories = emptySet()
             return@LaunchedEffect
         }
@@ -349,11 +366,11 @@ fun DirectoryColumn(
                 if (visiblePaths.isEmpty()) return@collectLatest
                 withContext(Dispatchers.Default) {
                     val changes = Channel<String>(Channel.UNLIMITED)
-                    val stopWatching = fileSystemProvider.watchDirectories(visiblePaths) { changes.trySend(it) }
+                    val stopWatching = fileSystemProvider?.watchDirectories(visiblePaths) { changes.trySend(it) }
                     try {
                         suspend fun update(paths: Set<String>) {
                             paths.filterTo(mutableSetOf()) { path ->
-                                fileSystemProvider.isDirectoryEmpty(path) == true
+                                fileSystemProvider?.isDirectoryEmpty(path) == true
                             }.let { empty ->
                                 withContext(Dispatchers.Main) {
                                     emptyDirectories = (emptyDirectories - paths) + empty
@@ -368,7 +385,7 @@ fun DirectoryColumn(
                             update(changedPaths.intersect(visiblePaths))
                         }
                     } finally {
-                        stopWatching()
+                        stopWatching?.invoke()
                         changes.close()
                     }
                 }
@@ -390,6 +407,41 @@ fun DirectoryColumn(
     fun toggleGroup(title: String) {
         onCollapsedGroupTitlesChange(toggleCollapsedDirectoryGroup(collapsedGroupTitles, title))
     }
+
+    fun scrollToFraction(fraction: Float) {
+        keyboardScope.launch {
+            val totalItems = listState.layoutInfo.totalItemsCount
+            if (totalItems > 1) {
+                listState.scrollToItem((fraction * (totalItems - 1)).roundToInt())
+            }
+        }
+    }
+
+    // share scroll position and jump action with the combined resize strip
+    DisposableEffect(columnData.path) {
+        onScrollControllerChange(::scrollToFraction)
+        onDispose {
+            onScrollControllerChange(null)
+        }
+    }
+
+    val currentOnScrollProgressChange by rememberUpdatedState(onScrollProgressChange)
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.layoutInfo }.collect { layoutInfo ->
+            val totalItems = layoutInfo.totalItemsCount
+            val visibleItems = layoutInfo.visibleItemsInfo.size
+            val canScroll = visibleItems > 0 && totalItems > visibleItems
+            if (!canScroll) {
+                currentOnScrollProgressChange(null)
+            } else {
+                val firstVisibleIndex = layoutInfo.visibleItemsInfo.firstOrNull()?.index ?: 0
+                val fraction = firstVisibleIndex.toFloat() /
+                    (totalItems - visibleItems).coerceAtLeast(1)
+                currentOnScrollProgressChange(fraction.coerceIn(0f, 1f))
+            }
+        }
+    }
+
     LaunchedEffect(columnData.path) {
         listState.scrollToItem(0)
     }
@@ -451,26 +503,13 @@ fun DirectoryColumn(
 
     fun keepKeyboardFocusVisible(itemIndex: Int, sourceLazyIndex: Int?, direction: Int) {
         val targetLazyIndex = groupingLayout.lazyIndexByItemIndex[itemIndex] ?: return
-        val layoutInfo = listState.layoutInfo
-        val visibleItems = layoutInfo.visibleItemsInfo
-        val targetIsVisible = visibleItems.any { it.index == targetLazyIndex && it.size > 0 }
-        val remainingVisibleFileRows = visibleItems.count { itemInfo ->
-            itemInfo.index in visibleFileLazyIndices &&
-                itemInfo.size > 0 &&
-                (if (direction > 0) itemInfo.index > targetLazyIndex else itemInfo.index < targetLazyIndex)
-        }
-
-        if (targetIsVisible && remainingVisibleFileRows >= 3) return
-
-        // Keep the newly focused row at the previous row's screen position while the list
-        // advances. This avoids putting every arrow-key target at the top of the viewport.
-        val sourceInfo = sourceLazyIndex?.let { sourceIndex ->
-            visibleItems.firstOrNull { it.index == sourceIndex && it.size > 0 }
-        }
-        val scrollOffset = sourceInfo?.let { layoutInfo.viewportStartOffset - it.offset } ?: 0
-        keyboardScope.launch {
-            listState.animateScrollToItem(targetLazyIndex, scrollOffset)
-        }
+        keyboardScope.keepKeyboardItemVisible(
+            listState = listState,
+            targetIndex = targetLazyIndex,
+            sourceIndex = sourceLazyIndex,
+            direction = direction,
+            canCountItem = visibleFileLazyIndices::contains
+        )
     }
 
     fun focusGroupHeader(title: String) {
@@ -628,7 +667,9 @@ fun DirectoryColumn(
                             Key.DirectionRight -> {
                                 isKeyboardNavigationActive = true
                                 val focusedGroup = groupedItems.firstOrNull { it.title == focusedGroupHeaderTitle }
-                                if (focusedGroup != null) {
+                                if (focusedGroup == null && focusedItem()?.let(onKeyboardNavigateRight) == true) {
+                                    true
+                                } else if (focusedGroup != null) {
                                     if (focusedGroup.title in collapsedGroupTitles) {
                                         toggleGroup(focusedGroup.title)
                                     } else {
@@ -756,6 +797,7 @@ fun DirectoryColumn(
                 color = if (isTargetSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
                 contentColor = if (isTargetSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
             ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = dimensions.rowHorizontalPadding, vertical = dimensions.rowVerticalPadding),
                     verticalAlignment = Alignment.CenterVertically,
@@ -784,7 +826,19 @@ fun DirectoryColumn(
                         WithTooltip("Open terminal here") {
                             IconButton(
                                 onClick = onOpenTerminal,
-                                modifier = Modifier.size(dimensions.headerButtonSize)
+                                modifier = Modifier
+                                    .size(dimensions.headerButtonSize)
+                                    .pointerInput(Unit) {
+                                        awaitPointerEventScope {
+                                            while (true) {
+                                                val event = awaitPointerEvent()
+                                                if (event.buttons.isSecondaryPressed) {
+                                                    event.changes.forEach { it.consume() }
+                                                    onOpenNativeTerminal()
+                                                }
+                                            }
+                                        }
+                                    }
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Terminal,
@@ -806,6 +860,19 @@ fun DirectoryColumn(
                             }
                         }
                     }
+                }
+                if (columnSubtitle != null) {
+                    Text(
+                        text = columnSubtitle,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = dimensions.rowHorizontalPadding, end = dimensions.rowHorizontalPadding, bottom = dimensions.rowVerticalPadding),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = dimensions.labelTextSize),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 }
             }
 
@@ -1029,6 +1096,7 @@ fun DirectoryColumn(
                                     isEmptyDirectory = item.path in emptyDirectories,
                                     isSelected = isSelected,
                                     isMultiSelected = isMultiSelected,
+                                    isPending = item.path in pendingItemPaths,
                                     isKeyboardFocused = hasKeyboardFocus && isKeyboardNavigationActive &&
                                         !isFilterInputFocused && itemIndex == keyboardFocusedIndex,
                                     dimensions = dimensions,
@@ -1045,6 +1113,7 @@ fun DirectoryColumn(
                                         if (additive || rangeSelect) onItemSelectionClick(item, additive, rangeSelect)
                                         else onItemClick(entry.sourceIndex, item, false)
                                     },
+                                    onDoubleClick = { onItemDoubleClick(item) },
                                     onRightClick = { onItemRightClick(item); onActivateDirectory() }
                                 )
                             }
@@ -1061,6 +1130,7 @@ fun DirectoryColumn(
                             isEmptyDirectory = item.path in emptyDirectories,
                             isSelected = isSelected,
                             isMultiSelected = isMultiSelected,
+                            isPending = item.path in pendingItemPaths,
                             isKeyboardFocused = hasKeyboardFocus && isKeyboardNavigationActive &&
                                 !isFilterInputFocused && displayIndex == keyboardFocusedIndex,
                             dimensions = dimensions,
@@ -1077,6 +1147,7 @@ fun DirectoryColumn(
                                 if (additive || rangeSelect) onItemSelectionClick(item, additive, rangeSelect)
                                 else onItemClick(entry.sourceIndex, item, false)
                             },
+                            onDoubleClick = { onItemDoubleClick(item) },
                             onRightClick = { onItemRightClick(item); onActivateDirectory() }
                         )
                     }
@@ -1092,6 +1163,7 @@ fun FileItemRow(
     isEmptyDirectory: Boolean = false,
     isSelected: Boolean,
     isMultiSelected: Boolean,
+    isPending: Boolean = false,
     isKeyboardFocused: Boolean,
     dimensions: UiDimensions,
     sizeShare: Float? = null,
@@ -1099,24 +1171,27 @@ fun FileItemRow(
     isSizeLoading: Boolean = false,
     onFocus: () -> Unit,
     onClick: (Boolean, Boolean) -> Unit,
+    onDoubleClick: () -> Unit,
     onRightClick: () -> Unit
 ) {
     val animatedSizeShare by animateFloatAsState(
         targetValue = sizeShare?.coerceIn(0f, 1f) ?: 0f,
         animationSpec = tween(420)
     )
+    // keyboard focus wins over selection colors so arrow navigation stays visible
     val backgroundColor = when {
-        isMultiSelected -> MaterialTheme.colorScheme.secondaryContainer
         isSelected && isKeyboardFocused -> Color(0xFF5A3038)
-        isSelected -> MaterialTheme.colorScheme.primaryContainer
         isKeyboardFocused -> MaterialTheme.colorScheme.tertiaryContainer
+        isMultiSelected -> MaterialTheme.colorScheme.secondaryContainer
+        isSelected -> MaterialTheme.colorScheme.primaryContainer
         else -> Color.Transparent
     }
     val sizeBarColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
     val rowTextColor = when {
-        isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
-        isMultiSelected -> MaterialTheme.colorScheme.onSecondaryContainer
+        isSelected && isKeyboardFocused -> MaterialTheme.colorScheme.onPrimaryContainer
         isKeyboardFocused -> MaterialTheme.colorScheme.onTertiaryContainer
+        isMultiSelected -> MaterialTheme.colorScheme.onSecondaryContainer
+        isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
         fileItem.isDirectory -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.onSurface
     }
@@ -1140,6 +1215,7 @@ fun FileItemRow(
             }
             .pointerInput(Unit) {
                 awaitPointerEventScope {
+                    var lastTapTime = 0L
                     while (true) {
                         val event = awaitPointerEvent()
                         if (event.type == PointerEventType.Press) {
@@ -1148,12 +1224,19 @@ fun FileItemRow(
                                 onFocus()
                                 onRightClick()
                             } else if (pressed.isPrimaryPressed) {
+                                val now = getCurrentTimeMillis()
+                                val isDoubleClick = now - lastTapTime < 300L
+                                lastTapTime = if (isDoubleClick) 0L else now
                                 onFocus()
-                                val modifiers = event.keyboardModifiers
-                                onClick(
-                                    modifiers.isCtrlPressed || modifiers.isMetaPressed,
-                                    modifiers.isShiftPressed
-                                )
+                                if (isDoubleClick) {
+                                    onDoubleClick()
+                                } else {
+                                    val modifiers = event.keyboardModifiers
+                                    onClick(
+                                        modifiers.isCtrlPressed || modifiers.isMetaPressed,
+                                        modifiers.isShiftPressed
+                                    )
+                                }
                             }
                         }
                     }
@@ -1173,9 +1256,10 @@ fun FileItemRow(
                 contentDescription = if (isEmptyDirectory) "Empty folder" else if (fileItem.isDirectory) "Folder" else "File",
                 modifier = Modifier.padding(end = 8.dp).size(dimensions.iconSize),
                 tint = when {
-                    isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
-                    isMultiSelected -> MaterialTheme.colorScheme.onSecondaryContainer
+                    isSelected && isKeyboardFocused -> MaterialTheme.colorScheme.onPrimaryContainer
                     isKeyboardFocused -> MaterialTheme.colorScheme.onTertiaryContainer
+                    isMultiSelected -> MaterialTheme.colorScheme.onSecondaryContainer
+                    isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
                     fileItem.isDirectory -> MaterialTheme.colorScheme.primary
                     else -> MaterialTheme.colorScheme.onSurface
                 }
@@ -1184,10 +1268,18 @@ fun FileItemRow(
             // file name
             Text(
                 text = fileItem.name,
-                modifier = if (sizeLabel == null) Modifier else Modifier.weight(1f),
+                modifier = if (sizeLabel == null && !isPending) Modifier else Modifier.weight(1f),
                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = dimensions.contentTextSize),
                 color = rowTextColor
             )
+            if (isPending) {
+                Icon(
+                    imageVector = Icons.Filled.Schedule,
+                    contentDescription = "Temporary item",
+                    modifier = Modifier.padding(start = 6.dp).size(14.dp),
+                    tint = MaterialTheme.colorScheme.tertiary
+                )
+            }
             if (sizeLabel != null) {
                 Text(
                     text = sizeLabel,

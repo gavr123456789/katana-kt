@@ -43,6 +43,21 @@ fun isPdfFile(path: String): Boolean = FileTypeRegistry.categoryForPath(path) ==
 fun isPdfFile(item: FileSystemItem): Boolean =
     !item.isDirectory && FileTypeRegistry.categoryForFileName(item.name) == FileCategory.PDF
 
+fun isEpubFile(path: String): Boolean = FileTypeRegistry.categoryForPath(path) == FileCategory.EPUB
+
+fun isEpubFile(item: FileSystemItem): Boolean =
+    !item.isDirectory && FileTypeRegistry.categoryForFileName(item.name) == FileCategory.EPUB
+
+fun isSqliteFile(path: String): Boolean = FileTypeRegistry.categoryForPath(path) == FileCategory.SQLITE
+
+fun isSqliteFile(item: FileSystemItem): Boolean =
+    !item.isDirectory && FileTypeRegistry.categoryForFileName(item.name) == FileCategory.SQLITE
+
+fun isJsonFile(path: String): Boolean = FileTypeRegistry.categoryForPath(path) == FileCategory.JSON
+
+fun isJsonFile(item: FileSystemItem): Boolean =
+    !item.isDirectory && FileTypeRegistry.categoryForFileName(item.name) == FileCategory.JSON
+
 data class MediaPreviewNeighbors(
     val previousPath: String?,
     val nextPath: String?
@@ -82,7 +97,9 @@ fun previewDirectoryColumnIdentity(
         is ColumnType.AudioPreview,
         is ColumnType.VideoPreview,
         is ColumnType.TextEditor,
-        is ColumnType.PdfPreview -> preview.path
+        is ColumnType.PdfPreview,
+        is ColumnType.EpubPreview,
+        is ColumnType.SqlitePreview -> preview.path
         else -> return null
     }
     val parentPath = getParentPath(previewPath)
@@ -226,6 +243,7 @@ fun getFileIcon(item: FileSystemItem, isEmptyDirectory: Boolean = false): ImageV
             FileIconCategory.VIDEO -> Icons.Filled.VideoFile
             FileIconCategory.AUDIO -> Icons.Filled.AudioFile
             FileIconCategory.PDF -> Icons.Filled.PictureAsPdf
+            FileIconCategory.DATABASE -> Icons.Filled.Storage
             FileIconCategory.DOCUMENT -> Icons.Filled.Description
             FileIconCategory.TEXT -> Icons.Filled.TextSnippet
             FileIconCategory.SPREADSHEET -> Icons.Filled.TableChart

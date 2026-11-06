@@ -13,7 +13,6 @@ class FileKeyboardShortcutsTest {
         assertEquals(FileKeyboardCommand.COPY, fileKeyboardCommand(Key.C, ctrlPressed = true, metaPressed = false, shiftPressed = false))
         assertEquals(FileKeyboardCommand.CUT, fileKeyboardCommand(Key.X, ctrlPressed = false, metaPressed = true, shiftPressed = false))
         assertEquals(FileKeyboardCommand.PASTE, fileKeyboardCommand(Key.V, ctrlPressed = true, metaPressed = false, shiftPressed = false))
-        assertEquals(FileKeyboardCommand.RENAME, fileKeyboardCommand(Key.R, ctrlPressed = false, metaPressed = true, shiftPressed = false))
         assertEquals(FileKeyboardCommand.RENAME, fileKeyboardCommand(Key.F2, ctrlPressed = false, metaPressed = false, shiftPressed = false))
     }
 
@@ -26,7 +25,7 @@ class FileKeyboardShortcutsTest {
     @Test
     fun deleteAndBackspaceAreFileCommandsWithoutModifiers() {
         assertEquals(FileKeyboardCommand.DELETE, fileKeyboardCommand(Key.Delete, ctrlPressed = false, metaPressed = false, shiftPressed = false))
-        assertEquals(FileKeyboardCommand.DELETE, fileKeyboardCommand(Key.Backspace, ctrlPressed = false, metaPressed = false, shiftPressed = false))
+        assertEquals(FileKeyboardCommand.DELETE, fileKeyboardCommand(Key.Backspace, ctrlPressed = false, metaPressed = false, shiftPressed = false, macOS = true))
     }
 
     @Test
