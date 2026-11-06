@@ -255,8 +255,10 @@ fun Fb2ReaderColumn(
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(
-                        horizontal = dimensions.rowHorizontalPadding,
-                        vertical = dimensions.rowVerticalPadding
+                        start = dimensions.rowHorizontalPadding,
+                        end = dimensions.rowHorizontalPadding + dimensions.scrollbarClearance,
+                        top = dimensions.rowVerticalPadding,
+                        bottom = dimensions.rowVerticalPadding
                     ),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically

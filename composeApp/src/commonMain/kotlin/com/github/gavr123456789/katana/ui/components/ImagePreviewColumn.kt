@@ -193,7 +193,7 @@ fun ImagePreviewColumn(
                 contentColor = if (isTargetSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().padding(end = dimensions.scrollbarClearance),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(

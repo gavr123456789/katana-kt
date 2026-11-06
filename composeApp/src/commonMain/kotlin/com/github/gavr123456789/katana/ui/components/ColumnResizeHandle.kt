@@ -1,5 +1,8 @@
 package com.github.gavr123456789.katana.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -39,14 +42,14 @@ import com.github.gavr123456789.katana.ui.cursor.columnScrollPointerIcon
 import kotlin.math.roundToInt
 
 private val columnResizeHitAreaWidth = 12.dp
-private val scrollThumbHeight = 56.dp
+private val minimumScrollThumbHeight = 24.dp
 
 @Composable
 fun ColumnResizeHandle(
     identity: NavigationColumnIdentity,
     modifier: Modifier = Modifier,
     verticalInset: androidx.compose.ui.unit.Dp = 0.dp,
-    scrollProgress: Float? = null,
+    scrollIndicator: ColumnScrollIndicator? = null,
     onScrollToFraction: (Float) -> Unit = {},
     onDragStart: () -> Unit,
     onDragEnd: () -> Unit,
@@ -55,10 +58,11 @@ fun ColumnResizeHandle(
     val density = LocalDensity.current
     var handleHeightPx by remember(identity) { mutableFloatStateOf(0f) }
     var isResizing by remember(identity) { mutableStateOf(false) }
+    var isThumbDragging by remember(identity) { mutableStateOf(false) }
     val currentOnDragStart by rememberUpdatedState(onDragStart)
     val currentOnDragEnd by rememberUpdatedState(onDragEnd)
     val currentOnResize by rememberUpdatedState(onResize)
-    val currentScrollProgress by rememberUpdatedState(scrollProgress)
+    val currentScrollIndicator by rememberUpdatedState(scrollIndicator)
     val currentOnScrollToFraction by rememberUpdatedState(onScrollToFraction)
     val currentVerticalInset by rememberUpdatedState(verticalInset)
     val resizeLineColor = MaterialTheme.colorScheme.outlineVariant
@@ -67,11 +71,12 @@ fun ColumnResizeHandle(
     val insetPx = with(density) { currentVerticalInset.toPx() }
     val trackHeightPx = (handleHeightPx - insetPx * 2f).coerceAtLeast(0f)
     val thumbHeightPx = with(density) {
-        val requested = scrollThumbHeight.toPx()
-        val minimum = minOf(24.dp.toPx(), trackHeightPx)
+        val indicator = currentScrollIndicator ?: return@with 0f
+        val requested = trackHeightPx * indicator.thumbFraction
+        val minimum = minOf(minimumScrollThumbHeight.toPx(), trackHeightPx)
         requested.coerceAtMost(trackHeightPx).coerceAtLeast(minimum)
     }
-    val thumbTopPx = insetPx + (currentScrollProgress ?: 0f) *
+    val thumbTopPx = insetPx + (currentScrollIndicator?.progress ?: 0f) *
         (trackHeightPx - thumbHeightPx).coerceAtLeast(0f)
 
     Box(
@@ -131,53 +136,69 @@ fun ColumnResizeHandle(
             }
         }
 
-        if (currentScrollProgress != null && trackHeightPx > 0f) {
-            Box(
+        if (currentScrollIndicator != null && trackHeightPx > 0f) {
+            val isThumbVisible = currentScrollIndicator?.isVisible == true || isThumbDragging
+            AnimatedVisibility(
+                visible = isThumbVisible,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .offset { IntOffset(0, thumbTopPx.roundToInt()) }
-                    .width(columnResizeHitAreaWidth)
-                    .height(with(density) { thumbHeightPx.toDp() })
-                    .pointerHoverIcon(columnScrollPointerIcon)
-                    .pointerInput(identity) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown()
-                            down.consume()
-                            val startFraction = currentScrollProgress ?: return@awaitEachGesture
-                            var dragDistance = 0f
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = activeChange(event, down.id) ?: break
-                                if (!change.pressed) {
-                                    change.consume()
-                                    break
-                                }
-                                val dragAmount = change.positionChange().y
-                                if (dragAmount != 0f) {
-                                    change.consume()
-                                    dragDistance += dragAmount
-                                    val range = (trackHeightPx - thumbHeightPx).coerceAtLeast(1f)
-                                    val fraction = startFraction + dragDistance / range
-                                    currentOnScrollToFraction(fraction.coerceIn(0f, 1f))
-                                }
-                            }
-                        }
-                    }
+                    .offset { IntOffset(0, thumbTopPx.roundToInt()) },
+                enter = fadeIn(),
+                exit = fadeOut()
             ) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .width(3.dp)
-                        .fillMaxHeight()
-                        .background(
-                            color = scrollThumbColor,
-                            shape = RoundedCornerShape(1.5.dp)
-                        )
-                )
+                        .width(columnResizeHitAreaWidth)
+                        .height(with(density) { thumbHeightPx.toDp() })
+                        .pointerHoverIcon(columnScrollPointerIcon)
+                        .pointerInput(identity) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown()
+                                down.consume()
+                                val startProgress = currentScrollIndicator?.progress ?: return@awaitEachGesture
+                                var dragDistance = 0f
+                                isThumbDragging = true
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = activeChange(event, down.id) ?: break
+                                    if (!change.pressed) {
+                                        change.consume()
+                                        break
+                                    }
+                                    val dragAmount = change.positionChange().y
+                                    if (dragAmount != 0f) {
+                                        change.consume()
+                                        dragDistance += dragAmount
+                                        val range = (trackHeightPx - thumbHeightPx).coerceAtLeast(1f)
+                                        val fraction = startProgress + dragDistance / range
+                                        currentOnScrollToFraction(fraction.coerceIn(0f, 1f))
+                                    }
+                                }
+                                isThumbDragging = false
+                            }
+                        }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .width(3.dp)
+                            .fillMaxHeight()
+                            .background(
+                                color = scrollThumbColor,
+                                shape = RoundedCornerShape(1.5.dp)
+                            )
+                    )
+                }
             }
         }
     }
 }
+
+data class ColumnScrollIndicator(
+    val progress: Float,
+    val thumbFraction: Float,
+    val isVisible: Boolean
+)
 
 private fun activeChange(
     event: androidx.compose.ui.input.pointer.PointerEvent,

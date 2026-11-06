@@ -20,7 +20,8 @@ data class UiDimensions(
     val contentTextSize: TextUnit,
     val labelTextSize: TextUnit,
     val sortBarHeight: Dp,
-    val sortBarIconSize: Dp
+    val sortBarIconSize: Dp,
+    val scrollbarClearance: Dp
 )
 
 val SmallDimensions = UiDimensions(
@@ -36,7 +37,8 @@ val SmallDimensions = UiDimensions(
     contentTextSize = 12.sp,
     labelTextSize = 10.sp,
     sortBarHeight = 68.dp,
-    sortBarIconSize = 16.dp
+    sortBarIconSize = 16.dp,
+    scrollbarClearance = 6.dp
 )
 
 val NormalDimensions = UiDimensions(
@@ -52,7 +54,8 @@ val NormalDimensions = UiDimensions(
     contentTextSize = 14.sp, // Material Typography.bodyMedium default is usually 14sp
     labelTextSize = 11.sp,  // Material Typography.labelMedium default is usually 12sp or 11sp
     sortBarHeight = 88.dp,
-    sortBarIconSize = 24.dp
+    sortBarIconSize = 24.dp,
+    scrollbarClearance = 6.dp
 )
 
 fun getDimensions(size: Int): UiDimensions {

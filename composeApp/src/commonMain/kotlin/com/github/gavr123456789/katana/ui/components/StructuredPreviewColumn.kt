@@ -202,7 +202,10 @@ fun StructuredPreviewColumn(
                 contentColor = if (isTargetSelected) MaterialTheme.colorScheme.onPrimaryContainer
                 else MaterialTheme.colorScheme.onSurfaceVariant
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.padding(end = dimensions.scrollbarClearance),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     if (hasEntries && allowEntryPaneCollapse) {
                         WithTooltip(if (isEntryPaneCollapsed) "Show outline" else "Hide outline") {
                             IconButton(
@@ -410,7 +413,7 @@ fun StructuredPreviewColumn(
 }
 
 @Composable
-private fun EntryPane(
+fun EntryPane(
     entries: List<PreviewEntry>,
     collapsedEntryIds: Set<String>,
     selectedEntryId: String?,

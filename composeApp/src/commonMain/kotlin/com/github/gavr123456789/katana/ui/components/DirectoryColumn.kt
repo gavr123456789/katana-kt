@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -38,6 +39,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.focus.focusRequester
@@ -55,6 +57,7 @@ import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.github.gavr123456789.katana.FileSystemProvider
@@ -199,6 +202,12 @@ private fun printableCharacter(event: KeyEvent): String? {
     }
 }
 
+private data class DirectoryScrollMetrics(
+    val progress: Float,
+    val thumbFraction: Float,
+    val maxScrollPx: Float
+)
+
 @Composable
 fun DirectoryColumn(
     columnData: ColumnData,
@@ -247,12 +256,15 @@ fun DirectoryColumn(
     collapsedGroupTitles: Set<String>,
     onCollapsedGroupTitlesChange: (Set<String>) -> Unit,
     onScrollHorizontally: (Float) -> Unit,
-    onScrollProgressChange: (Float?) -> Unit = {},
+    onScrollProgressChange: (ColumnScrollIndicator?) -> Unit = {},
     onScrollControllerChange: (((Float) -> Unit)?) -> Unit = {},
     onRequestDirectoryAccess: (() -> Unit)? = null,
     isLoading: Boolean = false
 ) {
     val listState = rememberLazyListState()
+    var isMouseInsideColumn by remember(columnData.path) { mutableStateOf(false) }
+    var isWheelScrolling by remember(columnData.path) { mutableStateOf(false) }
+    var lastWheelScrollAtMs by remember(columnData.path) { mutableLongStateOf(0L) }
     val focusRequester = remember(columnData.path) { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val isWindowFocused = LocalWindowInfo.current.isWindowFocused
@@ -391,9 +403,99 @@ fun DirectoryColumn(
                 }
             }
     }
+    LaunchedEffect(isMouseInsideColumn, lastWheelScrollAtMs) {
+        if (!isMouseInsideColumn) {
+            isWheelScrolling = false
+            lastWheelScrollAtMs = 0L
+            return@LaunchedEffect
+        }
+        if (lastWheelScrollAtMs == 0L) return@LaunchedEffect
+        isWheelScrolling = true
+        while (isMouseInsideColumn && getCurrentTimeMillis() - lastWheelScrollAtMs < 500) {
+            delay(32)
+        }
+        isWheelScrolling = false
+    }
+
     val shouldGroup = columnData.sortType == SortType.DATE || columnData.sortType == SortType.TYPE
     val groupingLayout = remember(displayedItems, columnData.sortType, collapsedGroupTitles) {
         directoryGroupingLayout(displayedItems, columnData.sortType, collapsedGroupTitles)
+    }
+    val density = LocalDensity.current
+    val itemHeightsPx = remember(columnData.path) { mutableStateMapOf<String, Int>() }
+    val defaultFileRowHeightPx = with(density) {
+        val textHeight = (dimensions.contentTextSize.value * 1.4f).dp
+        (maxOf(dimensions.iconSize, textHeight) + dimensions.rowVerticalPadding * 2).toPx()
+    }
+    val defaultGroupHeaderHeightPx = with(density) { (18.dp + 8.dp).toPx() }
+    val collapsedItemKeys = remember(groupingLayout, collapsedGroupTitles, displayedEntries) {
+        if (!shouldGroup) {
+            emptySet()
+        } else {
+            groupingLayout.groups
+                .filter { it.title in collapsedGroupTitles }
+                .flatMap { group -> group.itemIndices.map { index -> displayedEntries[index].item.path } }
+                .toSet()
+        }
+    }
+    val lazyItemKeys = remember(displayedEntries, shouldGroup, groupingLayout, columnData.sortType) {
+        when {
+            columnData.items.isEmpty() -> listOf("directory_empty_state")
+            displayedEntries.isEmpty() -> listOf("directory_filter_empty_state")
+            !shouldGroup -> displayedEntries.map { it.item.path }
+            else -> groupingLayout.groups.flatMap { group ->
+                listOf("group_header:${columnData.sortType.name}:${group.title}") +
+                    group.itemIndices.map { index -> displayedEntries[index].item.path }
+            }
+        }
+    }
+    LaunchedEffect(lazyItemKeys) {
+        itemHeightsPx.keys.retainAll(lazyItemKeys.toSet())
+    }
+    fun rememberItemHeight(key: String, heightPx: Int) {
+        if (heightPx > 0 && itemHeightsPx[key] != heightPx) itemHeightsPx[key] = heightPx
+    }
+    fun estimatedItemHeightPx(key: String, heights: Map<String, Int>): Int {
+        if (key in collapsedItemKeys) return 0
+        heights[key]?.takeIf { it > 0 }?.let { return it }
+        return when {
+            key == "directory_empty_state" || key == "directory_filter_empty_state" -> 0
+            key.startsWith("group_header:") -> kotlin.math.ceil(defaultGroupHeaderHeightPx).toInt()
+            else -> kotlin.math.ceil(defaultFileRowHeightPx).toInt()
+        }
+    }
+    fun itemHeightAt(index: Int, heights: Map<String, Int>): Int =
+        lazyItemKeys.getOrNull(index)?.let { estimatedItemHeightPx(it, heights) } ?: 0
+    fun prefixHeightPx(index: Int, heights: Map<String, Int>, itemSpacingPx: Float): Float {
+        var prefix = 0f
+        for (itemIndex in 0 until index) {
+            prefix += itemHeightAt(itemIndex, heights) + itemSpacingPx
+        }
+        return prefix
+    }
+    fun scrollMetrics(
+        layoutInfo: LazyListLayoutInfo,
+        heights: Map<String, Int>
+    ): DirectoryScrollMetrics? {
+        val totalItems = layoutInfo.totalItemsCount
+        if (totalItems <= 1) return null
+        val itemSpacingPx = layoutInfo.mainAxisItemSpacing.toFloat()
+        var contentHeightPx = 0f
+        for (itemIndex in 0 until totalItems) {
+            contentHeightPx += itemHeightAt(itemIndex, heights)
+            if (itemIndex < totalItems - 1) contentHeightPx += itemSpacingPx
+        }
+        val viewportHeightPx = (layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset).toFloat()
+        val maxScrollPx = contentHeightPx - viewportHeightPx
+        val firstItem = layoutInfo.visibleItemsInfo.firstOrNull() ?: return null
+        if (maxScrollPx <= 0f) return null
+        val scrolledInsideItemPx = (-firstItem.offset.toFloat()).coerceAtLeast(0f)
+        val scrolledPx = prefixHeightPx(firstItem.index, heights, itemSpacingPx) + scrolledInsideItemPx
+        return DirectoryScrollMetrics(
+            progress = (scrolledPx / maxScrollPx).coerceIn(0f, 1f),
+            thumbFraction = (viewportHeightPx / contentHeightPx).coerceIn(0.05f, 1f),
+            maxScrollPx = maxScrollPx
+        )
     }
     val groupedItems = groupingLayout.groups
     val groupHeaderFocusRequesters = remember(columnData.path, groupedItems.map { it.title }) {
@@ -408,12 +510,43 @@ fun DirectoryColumn(
         onCollapsedGroupTitlesChange(toggleCollapsedDirectoryGroup(collapsedGroupTitles, title))
     }
 
+    fun estimatedAverageItemHeightPx(layoutInfo: LazyListLayoutInfo): Float {
+        val visibleItems = layoutInfo.visibleItemsInfo
+        if (visibleItems.isEmpty()) return 0f
+        if (visibleItems.size == 1) return visibleItems.first().size.toFloat()
+        val first = visibleItems.first()
+        val last = visibleItems.last()
+        val visibleHeight = last.offset + last.size - first.offset
+        return (visibleHeight.toFloat() / visibleItems.size).coerceAtLeast(1f)
+    }
+
     fun scrollToFraction(fraction: Float) {
         keyboardScope.launch {
-            val totalItems = listState.layoutInfo.totalItemsCount
-            if (totalItems > 1) {
-                listState.scrollToItem((fraction * (totalItems - 1)).roundToInt())
+            val layoutInfo = listState.layoutInfo
+            val heights = itemHeightsPx.toMap()
+            val metrics = scrollMetrics(layoutInfo, heights) ?: return@launch
+            val clampedFraction = fraction.coerceIn(0f, 1f)
+            if (clampedFraction <= 0f) {
+                listState.scrollToItem(0, 0)
+                return@launch
             }
+            if (clampedFraction >= 1f) {
+                listState.scrollToItem(layoutInfo.totalItemsCount - 1, Int.MAX_VALUE)
+                return@launch
+            }
+            val targetScrollPx = clampedFraction * metrics.maxScrollPx
+            val itemSpacingPx = layoutInfo.mainAxisItemSpacing.toFloat()
+            var prefixPx = 0f
+            for (itemIndex in 0 until layoutInfo.totalItemsCount) {
+                val itemHeightPx = itemHeightAt(itemIndex, heights).toFloat()
+                if (targetScrollPx < prefixPx + itemHeightPx) {
+                    val targetOffsetPx = targetScrollPx - prefixPx
+                    listState.scrollToItem(itemIndex, targetOffsetPx.roundToInt().coerceAtLeast(0))
+                    return@launch
+                }
+                prefixPx += itemHeightPx + itemSpacingPx
+            }
+            listState.scrollToItem(layoutInfo.totalItemsCount - 1, Int.MAX_VALUE)
         }
     }
 
@@ -427,18 +560,16 @@ fun DirectoryColumn(
 
     val currentOnScrollProgressChange by rememberUpdatedState(onScrollProgressChange)
     LaunchedEffect(listState) {
-        snapshotFlow { listState.layoutInfo }.collect { layoutInfo ->
-            val totalItems = layoutInfo.totalItemsCount
-            val visibleItems = layoutInfo.visibleItemsInfo.size
-            val canScroll = visibleItems > 0 && totalItems > visibleItems
-            if (!canScroll) {
-                currentOnScrollProgressChange(null)
-            } else {
-                val firstVisibleIndex = layoutInfo.visibleItemsInfo.firstOrNull()?.index ?: 0
-                val fraction = firstVisibleIndex.toFloat() /
-                    (totalItems - visibleItems).coerceAtLeast(1)
-                currentOnScrollProgressChange(fraction.coerceIn(0f, 1f))
-            }
+        snapshotFlow { listState.layoutInfo to itemHeightsPx.toMap() }.collect { (layoutInfo, heights) ->
+            currentOnScrollProgressChange(
+                scrollMetrics(layoutInfo, heights)?.let { metrics ->
+                    ColumnScrollIndicator(
+                        progress = metrics.progress,
+                        thumbFraction = metrics.thumbFraction,
+                        isVisible = isMouseInsideColumn && isWheelScrolling
+                    )
+                }
+            )
         }
     }
 
@@ -731,7 +862,25 @@ fun DirectoryColumn(
             }
             .focusRequester(focusRequester)
             .onPreviewKeyEvent(handleKeyboardEvent)
-            .focusable(),
+            .focusable()
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        when (event.type) {
+                            PointerEventType.Enter -> isMouseInsideColumn = true
+                            PointerEventType.Exit -> {
+                                isMouseInsideColumn = false
+                                lastWheelScrollAtMs = 0L
+                            }
+                            PointerEventType.Scroll -> {
+                                val scrollDelta = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
+                                if (scrollDelta != 0f) lastWheelScrollAtMs = getCurrentTimeMillis()
+                            }
+                        }
+                    }
+                }
+            },
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 1.dp,
         shape = shape
@@ -933,6 +1082,9 @@ fun DirectoryColumn(
                                 val event = awaitPointerEvent()
                                 if (event.type == PointerEventType.Scroll) {
                                     val scrollDelta = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
+                                    if (scrollDelta != 0f) {
+                                        lastWheelScrollAtMs = getCurrentTimeMillis()
+                                    }
 
                                     // Определяем, можно ли скроллить LazyColumn в текущем направлении
                                     val canScrollUp = listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
@@ -1049,6 +1201,9 @@ fun DirectoryColumn(
                                     .semantics {
                                         stateDescription = if (isCollapsed) "Collapsed" else "Expanded"
                                     }
+                                    .onSizeChanged { size ->
+                                        rememberItemHeight("group_header:${columnData.sortType.name}:${group.title}", size.height)
+                                    }
                                     .padding(horizontal = dimensions.rowHorizontalPadding, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -1091,6 +1246,11 @@ fun DirectoryColumn(
                                     shrinkTowards = Alignment.Top
                                 ) + fadeOut(animationSpec = tween(140))
                             ) {
+                                Box(
+                                    modifier = Modifier.onSizeChanged { size ->
+                                        rememberItemHeight(item.path, size.height)
+                                    }
+                                ) {
                                 FileItemRow(
                                     fileItem = item,
                                     isEmptyDirectory = item.path in emptyDirectories,
@@ -1116,6 +1276,7 @@ fun DirectoryColumn(
                                     onDoubleClick = { onItemDoubleClick(item) },
                                     onRightClick = { onItemRightClick(item); onActivateDirectory() }
                                 )
+                                }
                             }
                         }
                     }
@@ -1125,6 +1286,11 @@ fun DirectoryColumn(
                         val isSelected = !isSelectionSuppressed && item.path == selectedItem?.path
                         val isMultiSelected = item.path in selectedFiles
 
+                        Box(
+                            modifier = Modifier.onSizeChanged { size ->
+                                rememberItemHeight(item.path, size.height)
+                            }
+                        ) {
                         FileItemRow(
                             fileItem = item,
                             isEmptyDirectory = item.path in emptyDirectories,
@@ -1150,6 +1316,7 @@ fun DirectoryColumn(
                             onDoubleClick = { onItemDoubleClick(item) },
                             onRightClick = { onItemRightClick(item); onActivateDirectory() }
                         )
+                        }
                     }
                 }
             }

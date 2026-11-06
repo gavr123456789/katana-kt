@@ -184,7 +184,12 @@ fun TextEditorColumn(
                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = dimensions.rowHorizontalPadding, vertical = dimensions.rowVerticalPadding),
+                    modifier = Modifier.fillMaxWidth().padding(
+                        start = dimensions.rowHorizontalPadding,
+                        end = dimensions.rowHorizontalPadding + dimensions.scrollbarClearance,
+                        top = dimensions.rowVerticalPadding,
+                        bottom = dimensions.rowVerticalPadding
+                    ),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {

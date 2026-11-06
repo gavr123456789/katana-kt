@@ -344,7 +344,7 @@ fun ColumnFinder(
     }
     var resizingColumnIdentity by remember { mutableStateOf<NavigationColumnIdentity?>(null) }
     // one indicator per stable column keeps the resize strip useful for scrolling
-    var directoryScrollProgress by remember { mutableStateOf(emptyMap<String, Float>()) }
+    var directoryScrollProgress by remember { mutableStateOf(emptyMap<String, ColumnScrollIndicator>()) }
     var directoryScrollControllers by remember { mutableStateOf(emptyMap<String, (Float) -> Unit>()) }
 
     // Helper properties for cleaner code (read-only)
@@ -3346,7 +3346,7 @@ fun ColumnFinder(
                                                     .fillMaxHeight()
                                                     .width(columnResizeHandleWidth)
                                                     .clip(columnShape),
-                                                scrollProgress = scrollIndicatorPath?.let(directoryScrollProgress::get),
+                                                scrollIndicator = scrollIndicatorPath?.let(directoryScrollProgress::get),
                                                 onScrollToFraction = scrollIndicatorPath?.let(directoryScrollControllers::get) ?: {},
                                                 onDragStart = { resizingColumnIdentity = identity },
                                                 onDragEnd = {
