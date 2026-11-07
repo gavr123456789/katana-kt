@@ -187,86 +187,41 @@ fun ImagePreviewColumn(
     ) {
         Column {
             // Column header with file name
-            Surface(
-                modifier = Modifier.fillMaxWidth().treeHeaderReorderDrag(treeIndex, onTreeDragChanged),
-                color = if (isTargetSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                contentColor = if (isTargetSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(end = dimensions.scrollbarClearance),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .pointerInput(imagePath) {
-                                awaitPointerEventScope {
-                                    while (true) {
-                                        val event = awaitPointerEvent()
-                                        if (event.type == PointerEventType.Press) {
-                                            focusRequester.requestFocus()
-                                            val pressed = event.buttons
-                                            if (pressed.isSecondaryPressed) {
-                                                onHeaderRightClick()
-                                            } else if (pressed.isPrimaryPressed) {
-                                                onHeaderClick()
-                                            }
-                                        }
-                                    }
-                                }
-                            },
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        Text(
-                            text = fileName,
-                            modifier = Modifier.padding(
-                                horizontal = dimensions.rowHorizontalPadding,
-                                vertical = dimensions.rowVerticalPadding
-                            ),
-                            style = MaterialTheme.typography.titleSmall.copy(fontSize = dimensions.headerTextSize),
-                            maxLines = 1
-                        )
-                    }
-                    WithTooltip("Previous preview") {
-                        IconButton(
-                            onClick = onNavigatePrevious,
-                            enabled = canNavigatePrevious,
-                            modifier = Modifier.size(dimensions.headerButtonSize)
-                        ) {
-                            Icon(
-                                Icons.Filled.ChevronLeft,
-                                contentDescription = "Previous preview",
-                                modifier = Modifier.size(dimensions.headerIconSize)
-                            )
-                        }
-                    }
-                    WithTooltip("Next preview") {
-                        IconButton(
-                            onClick = onNavigateNext,
-                            enabled = canNavigateNext,
-                            modifier = Modifier.size(dimensions.headerButtonSize)
-                        ) {
-                            Icon(
-                                Icons.Filled.ChevronRight,
-                                contentDescription = "Next preview",
-                                modifier = Modifier.size(dimensions.headerIconSize)
-                            )
-                        }
-                    }
-                    WithTooltip(if (isExpanded) "Collapse preview" else "Expand preview") {
-                        IconButton(
-                            onClick = onExpandClick,
-                            modifier = Modifier.size(dimensions.headerButtonSize)
-                        ) {
-                            Icon(
-                                imageVector = if (isExpanded) Icons.Filled.CloseFullscreen else Icons.Filled.OpenInFull,
-                                contentDescription = if (isExpanded) "Collapse preview" else "Expand preview",
-                                modifier = Modifier.size(dimensions.headerIconSize)
-                            )
-                        }
-                    }
+            PreviewHeaderSurface(
+                path = imagePath,
+                treeIndex = treeIndex,
+                onTreeDragChanged = onTreeDragChanged,
+                isTargetSelected = isTargetSelected,
+                dimensions = dimensions,
+                focusRequester = focusRequester,
+                onHeaderClick = onHeaderClick,
+                onHeaderRightClick = onHeaderRightClick,
+                title = {
+                    Text(
+                        text = fileName,
+                        modifier = Modifier.padding(
+                            horizontal = dimensions.rowHorizontalPadding,
+                            vertical = dimensions.rowVerticalPadding
+                        ),
+                        style = MaterialTheme.typography.titleSmall.copy(fontSize = dimensions.headerTextSize),
+                        maxLines = 1
+                    )
                 }
+            ) {
+PreviewNavigationButtons(
+                        canNavigatePrevious = canNavigatePrevious,
+                        canNavigateNext = canNavigateNext,
+                        onNavigatePrevious = onNavigatePrevious,
+                        onNavigateNext = onNavigateNext,
+                        dimensions = dimensions
+                    )
+                    PreviewExpandButton(
+                            isExpanded = isExpanded,
+                            onExpandClick = onExpandClick,
+                            dimensions = dimensions
+                        )
             }
+
 
             HorizontalDivider()
 

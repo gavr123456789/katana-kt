@@ -3,6 +3,8 @@ package com.github.gavr123456789.katana
 import com.github.gavr123456789.katana.data.DirectorySortPreference
 import com.github.gavr123456789.katana.models.ColumnData
 import com.github.gavr123456789.katana.models.isStructuredTreeFile
+import com.github.gavr123456789.katana.models.structuredTreeLocation
+import com.github.gavr123456789.katana.models.structuredTreePath
 import com.github.gavr123456789.katana.models.structuredPreviewColumnForFile
 import com.github.gavr123456789.katana.models.structuredPreviewSourcePath
 import com.github.gavr123456789.katana.models.ColumnType
@@ -11,6 +13,7 @@ import com.github.gavr123456789.katana.models.FinderState
 import com.github.gavr123456789.katana.models.NavigationTreeState
 import com.github.gavr123456789.katana.models.SortOrder
 import com.github.gavr123456789.katana.models.SortType
+import com.github.gavr123456789.katana.utils.getFileName
 import com.github.gavr123456789.katana.utils.getParentPath
 import com.github.gavr123456789.katana.utils.isAudioFile
 import com.github.gavr123456789.katana.utils.isVideoFile
@@ -142,5 +145,76 @@ fun rebuildAffectedNavigationTrees(
                 tree.takeIf { exists }
             }
         }
+    }
+}
+
+/** Maps one open column after move/rename/restore operations. */
+internal fun mapColumnAfterPathChanges(
+    column: ColumnType,
+    oldSelectedIndex: Int,
+    mappings: Map<String, String>,
+    listDirectory: (String) -> List<FileSystemItem>
+): Pair<ColumnType, Int>? {
+    val mappedPath = remapFilePath(column.path, mappings)
+    return when (column) {
+        is ColumnType.Directory -> {
+            if (!column.path.contains('\\') && mappedPath.isBlank()) {
+                return null
+            }
+            val items = sortItems(
+                listDirectory(mappedPath),
+                column.data.sortType,
+                column.data.sortOrder
+            )
+            val oldSelectedPath = column.data.items
+                .getOrNull(oldSelectedIndex)
+                ?.path
+                ?.let { remapFilePath(it, mappings) }
+            val selectedIndex = oldSelectedPath?.let { selectedPath ->
+                items.indexOfFirst { it.path == selectedPath }
+            } ?: -1
+            ColumnType.Directory(column.data.copy(path = mappedPath, items = items)) to selectedIndex
+        }
+        is ColumnType.StructuredPreview -> {
+            val location = structuredTreeLocation(column.path)
+            if (location == null) {
+                null
+            } else {
+                val mappedSource = remapFilePath(location.sourcePath, mappings)
+                val exists = listDirectory(getParentPath(mappedSource))
+                    .any { it.path == mappedSource }
+                if (exists) {
+                    column.copy(path = structuredTreePath(column.format, mappedSource, location.pointer)) to -1
+                } else {
+                    null
+                }
+            }
+        }
+        is ColumnType.ImagePreview,
+        is ColumnType.AudioPreview,
+        is ColumnType.VideoPreview,
+        is ColumnType.TextEditor,
+        is ColumnType.SqlitePreview,
+        is ColumnType.PdfPreview,
+        is ColumnType.EpubPreview -> {
+            val exists = listDirectory(getParentPath(mappedPath)).any { it.path == mappedPath }
+            if (!exists) {
+                null
+            } else {
+                val fileName = getFileName(mappedPath)
+                val previewColumn = when (column) {
+                    is ColumnType.ImagePreview -> column.copy(path = mappedPath, fileName = fileName)
+                    is ColumnType.AudioPreview -> column.copy(path = mappedPath, fileName = fileName)
+                    is ColumnType.VideoPreview -> column.copy(path = mappedPath, fileName = fileName)
+                    is ColumnType.TextEditor -> column.copy(path = mappedPath, fileName = fileName)
+                    is ColumnType.PdfPreview -> column.copy(path = mappedPath, fileName = fileName)
+                    is ColumnType.EpubPreview -> column.copy(path = mappedPath, fileName = fileName)
+                    is ColumnType.SqlitePreview -> column.copy(path = mappedPath, fileName = fileName)
+                    else -> null
+                } ?: return null
+                previewColumn to -1
+            }
+        }
+        is ColumnType.Terminal -> column.copy(path = mappedPath) to -1
     }
 }

@@ -6,7 +6,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -14,25 +13,19 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -81,104 +74,17 @@ import com.github.gavr123456789.katana.models.toggleAllCollapsedDirectoryGroups
 import com.github.gavr123456789.katana.models.FileSystemItem
 import com.github.gavr123456789.katana.models.SortOrder
 import com.github.gavr123456789.katana.models.SortType
-import com.github.gavr123456789.katana.utils.getFileIcon
 import com.github.gavr123456789.katana.utils.getCurrentTimeMillis
 import com.github.gavr123456789.katana.utils.getFileName
 import com.github.gavr123456789.katana.utils.isLetterCodePoint
 import com.github.gavr123456789.katana.ui.UiDimensions
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.withContext
 
 private data class DirectoryDisplayItem(
     val sourceIndex: Int,
     val item: FileSystemItem
 )
-
-private const val BYTES_PER_MEGABYTE = 1_000_000L
-private const val BYTES_PER_GIGABYTE = 1_000_000_000L
-private const val SIZE_LABEL_MIN_BYTES = 20 * BYTES_PER_MEGABYTE
-
-private fun formatDirectoryItemSize(sizeBytes: Long): String {
-    val safeSize = sizeBytes.coerceAtLeast(0L)
-    if (safeSize < BYTES_PER_GIGABYTE) {
-        return "${safeSize / BYTES_PER_MEGABYTE} MB"
-    }
-
-    val wholeGigabytes = safeSize / BYTES_PER_GIGABYTE
-    val remainder = safeSize % BYTES_PER_GIGABYTE
-    val roundedTenths = (remainder * 10 + BYTES_PER_GIGABYTE / 2) / BYTES_PER_GIGABYTE
-    return if (roundedTenths == 10L) {
-        "${wholeGigabytes + 1}.0 GB"
-    } else {
-        "$wholeGigabytes.$roundedTenths GB"
-    }
-}
-
-private suspend fun recursiveDirectoryItemSizes(
-    items: List<FileSystemItem>,
-    rootPath: String,
-    fileSystemProvider: FileSystemProvider?
-): Map<String, Long> = withContext(Dispatchers.Default) {
-    val sizes = mutableMapOf<String, Long>()
-    val directoryContents = mutableMapOf(rootPath to items)
-    val directoryScanOrder = mutableListOf(rootPath)
-    val pendingDirectories = mutableListOf<Pair<String, Int>>()
-    val visitedDirectories = mutableSetOf(normalizeSizePath(rootPath))
-    items.forEach { item ->
-        if (item.isDirectory) {
-            pendingDirectories += item.path to 1
-        } else {
-            sizes[item.path] = item.size.coerceAtLeast(0L)
-        }
-    }
-    val context = currentCoroutineContext()
-
-    while (pendingDirectories.isNotEmpty()) {
-        context.ensureActive()
-        val (directoryPath, depth) = pendingDirectories.removeAt(pendingDirectories.lastIndex)
-        if (!visitedDirectories.add(normalizeSizePath(directoryPath))) continue
-        val children = fileSystemProvider?.listFiles(directoryPath).orEmpty()
-        directoryContents[directoryPath] = children
-        directoryScanOrder += directoryPath
-        children.forEach { child ->
-            context.ensureActive()
-            if (child.isDirectory) {
-                if (depth < 256) pendingDirectories += child.path to depth + 1
-            } else {
-                sizes[child.path] = child.size.coerceAtLeast(0L)
-            }
-        }
-    }
-
-    directoryScanOrder.asReversed().forEach { directoryPath ->
-        context.ensureActive()
-        val totalSize = directoryContents[directoryPath].orEmpty().fold(0L) { total, child ->
-            val childSize = sizes[child.path] ?: child.size.coerceAtLeast(0L)
-            addDirectorySize(total, childSize)
-        }
-        sizes[directoryPath] = totalSize
-    }
-
-    sizes.toMap()
-}
-
-private fun addDirectorySize(total: Long, size: Long): Long {
-    val safeSize = size.coerceAtLeast(0L)
-    return if (Long.MAX_VALUE - total < safeSize) Long.MAX_VALUE else total + safeSize
-}
-
-private fun normalizeSizePath(path: String): String {
-    val normalized = path.replace('\\', '/')
-    val isRoot = normalized == "/" ||
-        (normalized.length == 3 && normalized[1] == ':' && normalized[2] == '/')
-    return if (isRoot) normalized else normalized.trimEnd('/')
-}
 
 private fun printableCharacter(event: KeyEvent): String? {
     if (event.type != KeyEventType.KeyDown || event.isAltPressed || event.isCtrlPressed || event.isMetaPressed) return null
@@ -201,12 +107,6 @@ private fun printableCharacter(event: KeyEvent): String? {
         "$highSurrogate$lowSurrogate"
     }
 }
-
-private data class DirectoryScrollMetrics(
-    val progress: Float,
-    val thumbFraction: Float,
-    val maxScrollPx: Float
-)
 
 @Composable
 fun DirectoryColumn(
@@ -280,61 +180,15 @@ fun DirectoryColumn(
     var isFilterInputFocused by remember(columnData.path) { mutableStateOf(false) }
     val filterFocusRequester = remember(columnData.path) { FocusRequester() }
     val isSizeSortActive = columnData.sortType == SortType.SIZE && columnData.sortOrder != SortOrder.NONE
-    val itemSizeSnapshot = remember(columnData.items) {
-        columnData.items.map { it.path to it.size }.sortedBy { it.first }
-    }
-    val cachedVisibleItemSizes = remember(columnData.items, cachedRecursiveDirectorySizes) {
-        columnData.items.map { it.path to cachedRecursiveDirectorySizes[it.path] }
-    }
-    var recursiveItemSizes by remember(columnData.path) { mutableStateOf<Map<String, Long>?>(null) }
-    var isCalculatingItemSizes by remember(columnData.path) { mutableStateOf(false) }
-    LaunchedEffect(columnData.path, itemSizeSnapshot, cachedVisibleItemSizes, isSizeSortActive) {
-        recursiveItemSizes = null
-        if (!isSizeSortActive) {
-            isCalculatingItemSizes = false
-            return@LaunchedEffect
-        }
-        if (isStructuredTreePath(columnData.path)) {
-            recursiveItemSizes = columnData.items.associate { it.path to it.size }
-            isCalculatingItemSizes = false
-            return@LaunchedEffect
-        }
-        if (cachedVisibleItemSizes.all { it.second != null }) {
-            recursiveItemSizes = cachedVisibleItemSizes.associate { (path, _) ->
-                path to cachedRecursiveDirectorySizes.getValue(path)
-            }
-            isCalculatingItemSizes = false
-            return@LaunchedEffect
-        }
-        isCalculatingItemSizes = true
-        try {
-            val calculatedSizes = recursiveDirectoryItemSizes(
-                items = columnData.items,
-                rootPath = columnData.path,
-                fileSystemProvider = fileSystemProvider
-            )
-            recursiveItemSizes = columnData.items.associate { item ->
-                item.path to (calculatedSizes[item.path] ?: 0L)
-            }
-            onRecursiveDirectorySizesCalculated(calculatedSizes)
-        } finally {
-            isCalculatingItemSizes = false
-        }
-    }
-    val itemSizeTotal = remember(recursiveItemSizes) {
-        recursiveItemSizes?.values?.fold(0L) { total, size ->
-            if (Long.MAX_VALUE - total < size) Long.MAX_VALUE else total + size
-        }
-    }
-    val itemSizeShares = remember(recursiveItemSizes, itemSizeTotal) {
-        if (itemSizeTotal == null || itemSizeTotal == 0L) {
-            emptyMap()
-        } else {
-            recursiveItemSizes.orEmpty().mapValues { (_, size) ->
-                (size.toDouble() / itemSizeTotal.toDouble()).toFloat().coerceIn(0f, 1f)
-            }
-        }
-    }
+    val itemSizeState = rememberDirectorySizeState(
+        path = columnData.path,
+        items = columnData.items,
+        cachedSizes = cachedRecursiveDirectorySizes,
+        isSizeSortActive = isSizeSortActive,
+        fileSystemProvider = fileSystemProvider,
+        onSizesCalculated = onRecursiveDirectorySizesCalculated
+    )
+    val recursiveItemSizes = itemSizeState.sizes
     val orderedEntries = remember(
         columnData.items,
         recursiveItemSizes,
@@ -363,59 +217,13 @@ fun DirectoryColumn(
         }
     }
     val displayedItems = remember(displayedEntries) { displayedEntries.map { it.item } }
-    var emptyDirectories by remember(columnData.path) { mutableStateOf(emptySet<String>()) }
-    LaunchedEffect(columnData.path, columnData.items, isLoading) {
-        if (isLoading || isStructuredTreePath(columnData.path)) {
-            emptyDirectories = emptySet()
-            return@LaunchedEffect
-        }
-        val directoryPaths = columnData.items.filter { it.isDirectory }.mapTo(mutableSetOf()) { it.path }
-        snapshotFlow { listState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.toSet() }
-            .map { visibleKeys -> visibleKeys.intersect(directoryPaths) }
-            .distinctUntilChanged()
-            .collectLatest { visiblePaths ->
-                emptyDirectories = emptyDirectories.intersect(visiblePaths)
-                if (visiblePaths.isEmpty()) return@collectLatest
-                withContext(Dispatchers.Default) {
-                    val changes = Channel<String>(Channel.UNLIMITED)
-                    val stopWatching = fileSystemProvider?.watchDirectories(visiblePaths) { changes.trySend(it) }
-                    try {
-                        suspend fun update(paths: Set<String>) {
-                            paths.filterTo(mutableSetOf()) { path ->
-                                fileSystemProvider?.isDirectoryEmpty(path) == true
-                            }.let { empty ->
-                                withContext(Dispatchers.Main) {
-                                    emptyDirectories = (emptyDirectories - paths) + empty
-                                }
-                            }
-                        }
-                        update(visiblePaths)
-                        for (changedPath in changes) {
-                            delay(80)
-                            val changedPaths = mutableSetOf(changedPath)
-                            while (true) changedPaths += changes.tryReceive().getOrNull() ?: break
-                            update(changedPaths.intersect(visiblePaths))
-                        }
-                    } finally {
-                        stopWatching?.invoke()
-                        changes.close()
-                    }
-                }
-            }
-    }
-    LaunchedEffect(isMouseInsideColumn, lastWheelScrollAtMs) {
-        if (!isMouseInsideColumn) {
-            isWheelScrolling = false
-            lastWheelScrollAtMs = 0L
-            return@LaunchedEffect
-        }
-        if (lastWheelScrollAtMs == 0L) return@LaunchedEffect
-        isWheelScrolling = true
-        while (isMouseInsideColumn && getCurrentTimeMillis() - lastWheelScrollAtMs < 500) {
-            delay(32)
-        }
-        isWheelScrolling = false
-    }
+    val emptyDirectories = rememberEmptyDirectories(
+        path = columnData.path,
+        items = columnData.items,
+        isLoading = isLoading,
+        listState = listState,
+        fileSystemProvider = fileSystemProvider
+    )
 
     val shouldGroup = columnData.sortType == SortType.DATE || columnData.sortType == SortType.TYPE
     val groupingLayout = remember(displayedItems, columnData.sortType, collapsedGroupTitles) {
@@ -455,48 +263,17 @@ fun DirectoryColumn(
     fun rememberItemHeight(key: String, heightPx: Int) {
         if (heightPx > 0 && itemHeightsPx[key] != heightPx) itemHeightsPx[key] = heightPx
     }
-    fun estimatedItemHeightPx(key: String, heights: Map<String, Int>): Int {
-        if (key in collapsedItemKeys) return 0
-        heights[key]?.takeIf { it > 0 }?.let { return it }
-        return when {
-            key == "directory_empty_state" || key == "directory_filter_empty_state" -> 0
-            key.startsWith("group_header:") -> kotlin.math.ceil(defaultGroupHeaderHeightPx).toInt()
-            else -> kotlin.math.ceil(defaultFileRowHeightPx).toInt()
-        }
-    }
-    fun itemHeightAt(index: Int, heights: Map<String, Int>): Int =
-        lazyItemKeys.getOrNull(index)?.let { estimatedItemHeightPx(it, heights) } ?: 0
-    fun prefixHeightPx(index: Int, heights: Map<String, Int>, itemSpacingPx: Float): Float {
-        var prefix = 0f
-        for (itemIndex in 0 until index) {
-            prefix += itemHeightAt(itemIndex, heights) + itemSpacingPx
-        }
-        return prefix
-    }
-    fun scrollMetrics(
-        layoutInfo: LazyListLayoutInfo,
-        heights: Map<String, Int>
-    ): DirectoryScrollMetrics? {
-        val totalItems = layoutInfo.totalItemsCount
-        if (totalItems <= 1) return null
-        val itemSpacingPx = layoutInfo.mainAxisItemSpacing.toFloat()
-        var contentHeightPx = 0f
-        for (itemIndex in 0 until totalItems) {
-            contentHeightPx += itemHeightAt(itemIndex, heights)
-            if (itemIndex < totalItems - 1) contentHeightPx += itemSpacingPx
-        }
-        val viewportHeightPx = (layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset).toFloat()
-        val maxScrollPx = contentHeightPx - viewportHeightPx
-        val firstItem = layoutInfo.visibleItemsInfo.firstOrNull() ?: return null
-        if (maxScrollPx <= 0f) return null
-        val scrolledInsideItemPx = (-firstItem.offset.toFloat()).coerceAtLeast(0f)
-        val scrolledPx = prefixHeightPx(firstItem.index, heights, itemSpacingPx) + scrolledInsideItemPx
-        return DirectoryScrollMetrics(
-            progress = (scrolledPx / maxScrollPx).coerceIn(0f, 1f),
-            thumbFraction = (viewportHeightPx / contentHeightPx).coerceIn(0.05f, 1f),
-            maxScrollPx = maxScrollPx
+
+    fun directoryMetrics(heights: Map<String, Int>): DirectoryItemMetrics {
+        return DirectoryItemMetrics(
+            lazyItemKeys = lazyItemKeys,
+            collapsedItemKeys = collapsedItemKeys,
+            heights = heights,
+            defaultFileRowHeightPx = defaultFileRowHeightPx,
+            defaultGroupHeaderHeightPx = defaultGroupHeaderHeightPx
         )
     }
+
     val groupedItems = groupingLayout.groups
     val groupHeaderFocusRequesters = remember(columnData.path, groupedItems.map { it.title }) {
         groupedItems.associate { it.title to FocusRequester() }
@@ -510,21 +287,11 @@ fun DirectoryColumn(
         onCollapsedGroupTitlesChange(toggleCollapsedDirectoryGroup(collapsedGroupTitles, title))
     }
 
-    fun estimatedAverageItemHeightPx(layoutInfo: LazyListLayoutInfo): Float {
-        val visibleItems = layoutInfo.visibleItemsInfo
-        if (visibleItems.isEmpty()) return 0f
-        if (visibleItems.size == 1) return visibleItems.first().size.toFloat()
-        val first = visibleItems.first()
-        val last = visibleItems.last()
-        val visibleHeight = last.offset + last.size - first.offset
-        return (visibleHeight.toFloat() / visibleItems.size).coerceAtLeast(1f)
-    }
-
     fun scrollToFraction(fraction: Float) {
         keyboardScope.launch {
             val layoutInfo = listState.layoutInfo
             val heights = itemHeightsPx.toMap()
-            val metrics = scrollMetrics(layoutInfo, heights) ?: return@launch
+            val metrics = directoryMetrics(heights).let { layoutInfo.scrollMetrics(it) } ?: return@launch
             val clampedFraction = fraction.coerceIn(0f, 1f)
             if (clampedFraction <= 0f) {
                 listState.scrollToItem(0, 0)
@@ -538,7 +305,7 @@ fun DirectoryColumn(
             val itemSpacingPx = layoutInfo.mainAxisItemSpacing.toFloat()
             var prefixPx = 0f
             for (itemIndex in 0 until layoutInfo.totalItemsCount) {
-                val itemHeightPx = itemHeightAt(itemIndex, heights).toFloat()
+                val itemHeightPx = directoryMetrics(heights).itemHeightAt(itemIndex).toFloat()
                 if (targetScrollPx < prefixPx + itemHeightPx) {
                     val targetOffsetPx = targetScrollPx - prefixPx
                     listState.scrollToItem(itemIndex, targetOffsetPx.roundToInt().coerceAtLeast(0))
@@ -562,7 +329,7 @@ fun DirectoryColumn(
     LaunchedEffect(listState) {
         snapshotFlow { listState.layoutInfo to itemHeightsPx.toMap() }.collect { (layoutInfo, heights) ->
             currentOnScrollProgressChange(
-                scrollMetrics(layoutInfo, heights)?.let { metrics ->
+                layoutInfo.scrollMetrics(directoryMetrics(heights))?.let { metrics ->
                     ColumnScrollIndicator(
                         progress = metrics.progress,
                         thumbFraction = metrics.thumbFraction,
@@ -887,143 +654,26 @@ fun DirectoryColumn(
     ) {
         Column {
             // Column header with path
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .onGloballyPositioned { coordinates ->
-                        headerLeftInWindow = coordinates.boundsInWindow().left
-                    }
-                    .pointerInput(Unit) {
-                        awaitPointerEventScope {
-                            var downPosition: Offset? = null
-                            var isDraggingTree = false
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull()
-                                when (event.type) {
-                                    PointerEventType.Press -> {
-                                        if (event.buttons.isSecondaryPressed) {
-                                            focusRequester.requestFocus()
-                                            isKeyboardNavigationActive = false
-                                            onKeyboardFocusedItemChanged(null)
-                                            onHeaderRightClick()
-                                        } else if (event.buttons.isPrimaryPressed) {
-                                            downPosition = change?.position
-                                            isDraggingTree = false
-                                            focusRequester.requestFocus()
-                                            isKeyboardNavigationActive = false
-                                            onKeyboardFocusedItemChanged(null)
-                                            onHeaderClick()
-                                        }
-                                    }
-                                    PointerEventType.Move -> {
-                                        val down = downPosition
-                                        val position = change?.position
-                                        if (down != null && position != null && event.buttons.isPrimaryPressed) {
-                                            if (kotlin.math.abs(position.x - down.x) > 6.dp.toPx()) {
-                                                isDraggingTree = true
-                                            }
-                                            if (isDraggingTree) {
-                                                onTreeDragChanged(treeIndex, headerLeftInWindow + position.x, false)
-                                                change.consume()
-                                            }
-                                        }
-                                    }
-                                    PointerEventType.Release -> {
-                                        val position = change?.position
-                                        if (isDraggingTree && position != null) {
-                                            onTreeDragChanged(treeIndex, headerLeftInWindow + position.x, true)
-                                            change.consume()
-                                        }
-                                        downPosition = null
-                                        isDraggingTree = false
-                                    }
-                                    else -> Unit
-                                }
-                            }
-                        }
-                    },
-                color = if (isTargetSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                contentColor = if (isTargetSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = dimensions.rowHorizontalPadding, vertical = dimensions.rowVerticalPadding),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = columnTitle,
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.titleSmall.copy(fontSize = dimensions.headerTextSize)
-                    )
-
-                    if (canCloseTree) {
-                        WithTooltip("Close column") {
-                            IconButton(
-                                onClick = onCloseColumn,
-                                modifier = Modifier.size(dimensions.headerButtonSize)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Close,
-                                    contentDescription = "Close Column",
-                                    modifier = Modifier.size(dimensions.headerIconSize)
-                                )
-                            }
-                        }
-                    } else {
-                        WithTooltip("Open terminal here") {
-                            IconButton(
-                                onClick = onOpenTerminal,
-                                modifier = Modifier
-                                    .size(dimensions.headerButtonSize)
-                                    .pointerInput(Unit) {
-                                        awaitPointerEventScope {
-                                            while (true) {
-                                                val event = awaitPointerEvent()
-                                                if (event.buttons.isSecondaryPressed) {
-                                                    event.changes.forEach { it.consume() }
-                                                    onOpenNativeTerminal()
-                                                }
-                                            }
-                                        }
-                                    }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Terminal,
-                                    contentDescription = "Open Terminal",
-                                    modifier = Modifier.size(dimensions.headerIconSize)
-                                )
-                            }
-                        }
-                        WithTooltip("Duplicate tree from this column") {
-                            IconButton(
-                                onClick = onCopyColumn,
-                                modifier = Modifier.size(dimensions.headerButtonSize)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.ContentCopy,
-                                    contentDescription = "Copy Column",
-                                    modifier = Modifier.size(dimensions.headerIconSize)
-                                )
-                            }
-                        }
-                    }
-                }
-                if (columnSubtitle != null) {
-                    Text(
-                        text = columnSubtitle,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = dimensions.rowHorizontalPadding, end = dimensions.rowHorizontalPadding, bottom = dimensions.rowVerticalPadding),
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = dimensions.labelTextSize),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                }
-            }
+            DirectoryColumnHeader(
+                columnTitle = columnTitle,
+                columnSubtitle = columnSubtitle,
+                isTargetSelected = isTargetSelected,
+                dimensions = dimensions,
+                treeIndex = treeIndex,
+                canCloseTree = canCloseTree,
+                focusRequester = focusRequester,
+                onPointerFocusedPress = {
+                    isKeyboardNavigationActive = false
+                    onKeyboardFocusedItemChanged(null)
+                },
+                onHeaderClick = onHeaderClick,
+                onHeaderRightClick = onHeaderRightClick,
+                onTreeDragChanged = onTreeDragChanged,
+                onCloseColumn = onCloseColumn,
+                onOpenTerminal = onOpenTerminal,
+                onOpenNativeTerminal = onOpenNativeTerminal,
+                onCopyColumn = onCopyColumn
+            )
 
             HorizontalDivider()
 
@@ -1036,39 +686,16 @@ fun DirectoryColumn(
                 onSortChange = onSortChange
             )
 
-            AnimatedVisibility(
+            DirectoryFilterBar(
                 visible = isFilterOpen,
-                enter = expandVertically(
-                    animationSpec = tween(180),
-                    expandFrom = Alignment.Top
-                ) + fadeIn(animationSpec = tween(140)),
-                exit = shrinkVertically(
-                    animationSpec = tween(180),
-                    shrinkTowards = Alignment.Top
-                ) + fadeOut(animationSpec = tween(140))
-            ) {
-                OutlinedTextField(
-                    value = filterQuery,
-                    onValueChange = { value ->
-                        filterQuery = value.filter { !it.isSurrogate() && it.isLetter() }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = dimensions.rowHorizontalPadding, vertical = 6.dp)
-                        .focusRequester(filterFocusRequester)
-                        .onFocusChanged { isFilterInputFocused = it.isFocused },
-                    placeholder = { Text("Filter this folder") },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                    trailingIcon = if (filterQuery.isNotEmpty()) {
-                        {
-                            IconButton(onClick = { filterQuery = "" }) {
-                                Icon(Icons.Filled.Clear, contentDescription = "Clear filter")
-                            }
-                        }
-                    } else null,
-                    singleLine = true
-                )
-            }
+                query = filterQuery,
+                dimensions = dimensions,
+                focusRequester = filterFocusRequester,
+                onFocusChanged = { isFilterInputFocused = it },
+                onQueryChange = { filterQuery = it },
+                onClear = { filterQuery = "" }
+            )
+
 
             // Items list
             LazyColumn(
@@ -1160,71 +787,34 @@ fun DirectoryColumn(
                             val isCollapsed = group.title in collapsedGroupTitles
                             val isKeyboardFocused = isKeyboardNavigationActive && !isFilterInputFocused &&
                                 group.title == focusedGroupHeaderTitle
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(
-                                        if (isKeyboardFocused) MaterialTheme.colorScheme.primaryContainer
-                                        else MaterialTheme.colorScheme.surface
+                            DirectoryGroupHeader(
+                                title = group.title,
+                                isCollapsed = isCollapsed,
+                                isKeyboardFocused = isKeyboardFocused,
+                                dimensions = dimensions,
+                                focusRequester = groupHeaderFocusRequesters.getValue(group.title),
+                                onPointerPress = {
+                                    isKeyboardNavigationActive = false
+                                    onKeyboardFocusedItemChanged(null)
+                                },
+                                onFocusChanged = { focused ->
+                                    if (focused) {
+                                        focusedGroupHeaderTitle = group.title
+                                        keyboardFocusedIndex = -1
+                                        onKeyboardFocusedItemChanged(null)
+                                    } else if (focusedGroupHeaderTitle == group.title) {
+                                        focusedGroupHeaderTitle = null
+                                    }
+                                },
+                                onToggle = { toggleGroup(group.title) },
+                                onHeightChanged = { height ->
+                                    rememberItemHeight(
+                                        "group_header:${columnData.sortType.name}:${group.title}",
+                                        height
                                     )
-                                    .pointerInput(group.title) {
-                                        awaitPointerEventScope {
-                                            while (true) {
-                                                val event = awaitPointerEvent()
-                                                if (event.type == PointerEventType.Press &&
-                                                    (event.buttons.isPrimaryPressed || event.buttons.isSecondaryPressed)
-                                                ) {
-                                                    isKeyboardNavigationActive = false
-                                                    onKeyboardFocusedItemChanged(null)
-                                                }
-                                            }
-                                        }
-                                    }
-                                    .onFocusChanged { focusState ->
-                                        if (focusState.isFocused) {
-                                            focusedGroupHeaderTitle = group.title
-                                            keyboardFocusedIndex = -1
-                                            onKeyboardFocusedItemChanged(null)
-                                        } else if (focusedGroupHeaderTitle == group.title) {
-                                            focusedGroupHeaderTitle = null
-                                        }
-                                    }
-                                    .focusRequester(groupHeaderFocusRequesters.getValue(group.title))
-                                    .clickable(
-                                        role = Role.Button,
-                                        onClickLabel = if (isCollapsed) {
-                                            "Expand ${group.title} group"
-                                        } else {
-                                            "Collapse ${group.title} group"
-                                        }
-                                    ) { toggleGroup(group.title) }
-                                    .semantics {
-                                        stateDescription = if (isCollapsed) "Collapsed" else "Expanded"
-                                    }
-                                    .onSizeChanged { size ->
-                                        rememberItemHeight("group_header:${columnData.sortType.name}:${group.title}", size.height)
-                                    }
-                                    .padding(horizontal = dimensions.rowHorizontalPadding, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = if (isCollapsed) {
-                                        Icons.Filled.ChevronRight
-                                    } else {
-                                        Icons.Filled.ExpandMore
-                                    },
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                    tint = if (isKeyboardFocused) MaterialTheme.colorScheme.onPrimaryContainer
-                                        else MaterialTheme.colorScheme.secondary
-                                )
-                                Text(
-                                    text = group.title,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontSize = dimensions.labelTextSize),
-                                    color = if (isKeyboardFocused) MaterialTheme.colorScheme.onPrimaryContainer
-                                        else MaterialTheme.colorScheme.secondary
-                                )
-                            }
+                                }
+                            )
+
                         }
 
                         items(group.itemIndices, key = { displayIndex ->
@@ -1260,9 +850,9 @@ fun DirectoryColumn(
                                     isKeyboardFocused = hasKeyboardFocus && isKeyboardNavigationActive &&
                                         !isFilterInputFocused && itemIndex == keyboardFocusedIndex,
                                     dimensions = dimensions,
-                                    sizeShare = itemSizeShares[item.path],
+                                    sizeShare = itemSizeState.shares[item.path],
                                     sizeBytes = recursiveItemSizes?.get(item.path),
-                                    isSizeLoading = isCalculatingItemSizes && isSizeSortActive,
+                                    isSizeLoading = itemSizeState.isCalculating && isSizeSortActive,
                                     onFocus = {
                                         focusRequester.requestFocus()
                                         isKeyboardNavigationActive = false
@@ -1300,9 +890,9 @@ fun DirectoryColumn(
                             isKeyboardFocused = hasKeyboardFocus && isKeyboardNavigationActive &&
                                 !isFilterInputFocused && displayIndex == keyboardFocusedIndex,
                             dimensions = dimensions,
-                            sizeShare = itemSizeShares[item.path],
+                            sizeShare = itemSizeState.shares[item.path],
                             sizeBytes = recursiveItemSizes?.get(item.path),
-                            isSizeLoading = isCalculatingItemSizes && isSizeSortActive,
+                            isSizeLoading = itemSizeState.isCalculating && isSizeSortActive,
                             onFocus = {
                                 focusRequester.requestFocus()
                                 isKeyboardNavigationActive = false
@@ -1320,150 +910,6 @@ fun DirectoryColumn(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-fun FileItemRow(
-    fileItem: FileSystemItem,
-    isEmptyDirectory: Boolean = false,
-    isSelected: Boolean,
-    isMultiSelected: Boolean,
-    isPending: Boolean = false,
-    isKeyboardFocused: Boolean,
-    dimensions: UiDimensions,
-    sizeShare: Float? = null,
-    sizeBytes: Long? = null,
-    isSizeLoading: Boolean = false,
-    onFocus: () -> Unit,
-    onClick: (Boolean, Boolean) -> Unit,
-    onDoubleClick: () -> Unit,
-    onRightClick: () -> Unit
-) {
-    val animatedSizeShare by animateFloatAsState(
-        targetValue = sizeShare?.coerceIn(0f, 1f) ?: 0f,
-        animationSpec = tween(420)
-    )
-    // keyboard focus wins over selection colors so arrow navigation stays visible
-    val backgroundColor = when {
-        isSelected && isKeyboardFocused -> Color(0xFF5A3038)
-        isKeyboardFocused -> MaterialTheme.colorScheme.tertiaryContainer
-        isMultiSelected -> MaterialTheme.colorScheme.secondaryContainer
-        isSelected -> MaterialTheme.colorScheme.primaryContainer
-        else -> Color.Transparent
-    }
-    val sizeBarColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-    val rowTextColor = when {
-        isSelected && isKeyboardFocused -> MaterialTheme.colorScheme.onPrimaryContainer
-        isKeyboardFocused -> MaterialTheme.colorScheme.onTertiaryContainer
-        isMultiSelected -> MaterialTheme.colorScheme.onSecondaryContainer
-        isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
-        fileItem.isDirectory -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.onSurface
-    }
-    val sizeLabel = if (sizeBytes != null && sizeBytes > SIZE_LABEL_MIN_BYTES) {
-        formatDirectoryItemSize(sizeBytes)
-    } else {
-        null
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(backgroundColor)
-            .drawBehind {
-                if (animatedSizeShare > 0f) {
-                    drawRect(
-                        color = sizeBarColor,
-                        size = androidx.compose.ui.geometry.Size(size.width * animatedSizeShare, size.height)
-                    )
-                }
-            }
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    var lastTapTime = 0L
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        if (event.type == PointerEventType.Press) {
-                            val pressed = event.buttons
-                            if (pressed.isSecondaryPressed) {
-                                onFocus()
-                                onRightClick()
-                            } else if (pressed.isPrimaryPressed) {
-                                val now = getCurrentTimeMillis()
-                                val isDoubleClick = now - lastTapTime < 300L
-                                lastTapTime = if (isDoubleClick) 0L else now
-                                onFocus()
-                                if (isDoubleClick) {
-                                    onDoubleClick()
-                                } else {
-                                    val modifiers = event.keyboardModifiers
-                                    onClick(
-                                        modifiers.isCtrlPressed || modifiers.isMetaPressed,
-                                        modifiers.isShiftPressed
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-        contentAlignment = Alignment.CenterStart
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = dimensions.rowHorizontalPadding, vertical = dimensions.rowVerticalPadding),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // icon indicator
-            Icon(
-                imageVector = getFileIcon(fileItem, isEmptyDirectory),
-                contentDescription = if (isEmptyDirectory) "Empty folder" else if (fileItem.isDirectory) "Folder" else "File",
-                modifier = Modifier.padding(end = 8.dp).size(dimensions.iconSize),
-                tint = when {
-                    isSelected && isKeyboardFocused -> MaterialTheme.colorScheme.onPrimaryContainer
-                    isKeyboardFocused -> MaterialTheme.colorScheme.onTertiaryContainer
-                    isMultiSelected -> MaterialTheme.colorScheme.onSecondaryContainer
-                    isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
-                    fileItem.isDirectory -> MaterialTheme.colorScheme.primary
-                    else -> MaterialTheme.colorScheme.onSurface
-                }
-            )
-
-            // file name
-            Text(
-                text = fileItem.name,
-                modifier = if (sizeLabel == null && !isPending) Modifier else Modifier.weight(1f),
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = dimensions.contentTextSize),
-                color = rowTextColor
-            )
-            if (isPending) {
-                Icon(
-                    imageVector = Icons.Filled.Schedule,
-                    contentDescription = "Temporary item",
-                    modifier = Modifier.padding(start = 6.dp).size(14.dp),
-                    tint = MaterialTheme.colorScheme.tertiary
-                )
-            }
-            if (sizeLabel != null) {
-                Text(
-                    text = sizeLabel,
-                    modifier = Modifier.padding(start = 8.dp),
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontSize = dimensions.contentTextSize * 0.85f
-                    ),
-                    color = rowTextColor.copy(alpha = 0.8f)
-                )
-            }
-        }
-        if (isSizeLoading) {
-            LinearProgressIndicator(
-                modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().height(2.dp),
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
-                trackColor = Color.Transparent
-            )
         }
     }
 }

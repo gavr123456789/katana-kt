@@ -7,13 +7,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CloseFullscreen
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -166,101 +160,22 @@ fun TextEditorColumn(
     ) {
         Column {
             // Header with filename and controls
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .treeHeaderReorderDrag(treeIndex, onTreeDragChanged)
-                    .pointerInput(Unit) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
-                                    onHeaderRightClick()
-                                }
-                            }
-                        }
-                    },
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(
-                        start = dimensions.rowHorizontalPadding,
-                        end = dimensions.rowHorizontalPadding + dimensions.scrollbarClearance,
-                        top = dimensions.rowVerticalPadding,
-                        bottom = dimensions.rowVerticalPadding
-                    ),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = fileName + if (isDirty) " *" else "",
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.titleSmall.copy(fontSize = dimensions.headerTextSize),
-                        maxLines = 1
-                    )
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        WithTooltip(if (isExpanded) "Collapse preview" else "Expand preview") {
-                            IconButton(
-                                onClick = onExpandClick,
-                                modifier = Modifier.size(dimensions.headerButtonSize)
-                            ) {
-                                Icon(
-                                    imageVector = if (isExpanded) Icons.Filled.CloseFullscreen else Icons.Filled.OpenInFull,
-                                    contentDescription = if (isExpanded) "Collapse preview" else "Expand preview",
-                                    modifier = Modifier.size(dimensions.headerIconSize)
-                                )
-                            }
-                        }
-                        if (isMarkdownDocument) {
-                            val markdownAction = if (isMarkdownPreviewVisible) "Edit Markdown" else "Preview Markdown"
-                            WithTooltip(markdownAction) {
-                                IconButton(
-                                    onClick = { isMarkdownPreviewVisible = !isMarkdownPreviewVisible },
-                                    modifier = Modifier.size(dimensions.headerButtonSize)
-                                ) {
-                                    Icon(
-                                        imageVector = if (isMarkdownPreviewVisible) Icons.Filled.Edit else Icons.Filled.Visibility,
-                                        contentDescription = markdownAction,
-                                        modifier = Modifier.size(dimensions.headerIconSize)
-                                    )
-                                }
-                            }
-                        }
-                        WithTooltip("Duplicate text column") {
-                            IconButton(
-                                onClick = { onDuplicateRequest?.invoke() },
-                                modifier = Modifier.size(dimensions.headerButtonSize)
-                            ) {
-                                Icon(
-                                    Icons.Default.ContentCopy,
-                                    contentDescription = "Duplicate",
-                                    modifier = Modifier.size(dimensions.headerIconSize)
-                                )
-                            }
-                        }
-
-                        WithTooltip(if (canClose) "Close text column" else "Save or discard changes before closing") {
-                            IconButton(
-                                onClick = { onCloseRequest?.invoke() },
-                                enabled = canClose,
-                                modifier = Modifier.size(dimensions.headerButtonSize)
-                            ) {
-                                Icon(
-                                    Icons.Default.Close,
-                                    contentDescription = "Close",
-                                    modifier = Modifier.size(dimensions.headerIconSize),
-                                    tint = if (canClose) LocalContentColor.current else LocalContentColor.current.copy(alpha = 0.38f)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            TextEditorHeader(
+                fileName = fileName,
+                isDirty = isDirty,
+                treeIndex = treeIndex,
+                onTreeDragChanged = onTreeDragChanged,
+                onHeaderRightClick = onHeaderRightClick,
+                dimensions = dimensions,
+                isExpanded = isExpanded,
+                onExpandClick = onExpandClick,
+                isMarkdownDocument = isMarkdownDocument,
+                isMarkdownPreviewVisible = isMarkdownPreviewVisible,
+                onMarkdownPreviewToggle = { isMarkdownPreviewVisible = !isMarkdownPreviewVisible },
+                onDuplicateRequest = onDuplicateRequest,
+                canClose = canClose,
+                onCloseRequest = onCloseRequest
+            )
 
             // Collapsible Toolbar
             Box(

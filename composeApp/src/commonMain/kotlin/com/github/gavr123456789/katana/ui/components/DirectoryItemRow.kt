@@ -1,0 +1,179 @@
+package com.github.gavr123456789.katana.ui.components
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isPrimaryPressed
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isMetaPressed
+import androidx.compose.ui.input.pointer.isShiftPressed
+import androidx.compose.ui.input.pointer.pointerInput
+import com.github.gavr123456789.katana.models.FileSystemItem
+import com.github.gavr123456789.katana.utils.getCurrentTimeMillis
+import com.github.gavr123456789.katana.utils.getFileIcon
+import com.github.gavr123456789.katana.ui.UiDimensions
+import androidx.compose.ui.unit.dp
+
+@Composable
+fun FileItemRow(
+    fileItem: FileSystemItem,
+    isEmptyDirectory: Boolean = false,
+    isSelected: Boolean,
+    isMultiSelected: Boolean,
+    isPending: Boolean = false,
+    isKeyboardFocused: Boolean,
+    dimensions: UiDimensions,
+    sizeShare: Float? = null,
+    sizeBytes: Long? = null,
+    isSizeLoading: Boolean = false,
+    onFocus: () -> Unit,
+    onClick: (Boolean, Boolean) -> Unit,
+    onDoubleClick: () -> Unit,
+    onRightClick: () -> Unit
+) {
+    val animatedSizeShare by animateFloatAsState(
+        targetValue = sizeShare?.coerceIn(0f, 1f) ?: 0f,
+        animationSpec = tween(420)
+    )
+    // keyboard focus wins over selection colors so arrow navigation stays visible
+    val backgroundColor = when {
+        isSelected && isKeyboardFocused -> Color(0xFF5A3038)
+        isKeyboardFocused -> MaterialTheme.colorScheme.tertiaryContainer
+        isMultiSelected -> MaterialTheme.colorScheme.secondaryContainer
+        isSelected -> MaterialTheme.colorScheme.primaryContainer
+        else -> Color.Transparent
+    }
+    val sizeBarColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+    val rowTextColor = when {
+        isSelected && isKeyboardFocused -> MaterialTheme.colorScheme.onPrimaryContainer
+        isKeyboardFocused -> MaterialTheme.colorScheme.onTertiaryContainer
+        isMultiSelected -> MaterialTheme.colorScheme.onSecondaryContainer
+        isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
+        fileItem.isDirectory -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val sizeLabel = if (sizeBytes != null && sizeBytes > SIZE_LABEL_MIN_BYTES) {
+        formatDirectoryItemSize(sizeBytes)
+    } else {
+        null
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(backgroundColor)
+            .drawBehind {
+                if (animatedSizeShare > 0f) {
+                    drawRect(
+                        color = sizeBarColor,
+                        size = androidx.compose.ui.geometry.Size(size.width * animatedSizeShare, size.height)
+                    )
+                }
+            }
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    var lastTapTime = 0L
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        if (event.type == PointerEventType.Press) {
+                            val pressed = event.buttons
+                            if (pressed.isSecondaryPressed) {
+                                onFocus()
+                                onRightClick()
+                            } else if (pressed.isPrimaryPressed) {
+                                val now = getCurrentTimeMillis()
+                                val isDoubleClick = now - lastTapTime < 300L
+                                lastTapTime = if (isDoubleClick) 0L else now
+                                onFocus()
+                                if (isDoubleClick) {
+                                    onDoubleClick()
+                                } else {
+                                    val modifiers = event.keyboardModifiers
+                                    onClick(
+                                        modifiers.isCtrlPressed || modifiers.isMetaPressed,
+                                        modifiers.isShiftPressed
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = dimensions.rowHorizontalPadding, vertical = dimensions.rowVerticalPadding),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // icon indicator
+            Icon(
+                imageVector = getFileIcon(fileItem, isEmptyDirectory),
+                contentDescription = if (isEmptyDirectory) "Empty folder" else if (fileItem.isDirectory) "Folder" else "File",
+                modifier = Modifier.padding(end = 8.dp).size(dimensions.iconSize),
+                tint = when {
+                    isSelected && isKeyboardFocused -> MaterialTheme.colorScheme.onPrimaryContainer
+                    isKeyboardFocused -> MaterialTheme.colorScheme.onTertiaryContainer
+                    isMultiSelected -> MaterialTheme.colorScheme.onSecondaryContainer
+                    isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
+                    fileItem.isDirectory -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.onSurface
+                }
+            )
+
+            // file name
+            Text(
+                text = fileItem.name,
+                modifier = if (sizeLabel == null && !isPending) Modifier else Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = dimensions.contentTextSize),
+                color = rowTextColor
+            )
+            if (isPending) {
+                Icon(
+                    imageVector = Icons.Filled.Schedule,
+                    contentDescription = "Temporary item",
+                    modifier = Modifier.padding(start = 6.dp).size(14.dp),
+                    tint = MaterialTheme.colorScheme.tertiary
+                )
+            }
+            if (sizeLabel != null) {
+                Text(
+                    text = sizeLabel,
+                    modifier = Modifier.padding(start = 8.dp),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontSize = dimensions.contentTextSize * 0.85f
+                    ),
+                    color = rowTextColor.copy(alpha = 0.8f)
+                )
+            }
+        }
+        if (isSizeLoading) {
+            LinearProgressIndicator(
+                modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().height(2.dp),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                trackColor = Color.Transparent
+            )
+        }
+    }
+}

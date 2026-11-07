@@ -68,47 +68,6 @@ private data class PendingDirtyEditorAction(
     val continueAction: () -> Unit
 )
 
-private const val MIN_COLUMN_WIDTH_DP = 160f
-private const val MAX_COLUMN_WIDTH_DP = 720f
-private val columnResizeHandleWidth = 12.dp
-private val columnCornerRadius = 8.dp
-
-internal fun navigationColumnWidthKey(treeId: Long, columnKey: String): String =
-    "$treeId::$columnKey"
-
-internal fun navigationColumnWidthKey(identity: NavigationColumnIdentity): String =
-    navigationColumnWidthKey(identity.treeId, identity.columnKey)
-
-private fun savedColumnWidthKey(column: SavedColumn): String? {
-    val treeId = column.treeId ?: return null
-    val stableKey = when (column.type) {
-        SavedColumnType.DIRECTORY -> "dir_${column.path}"
-        SavedColumnType.IMAGE -> "img_${column.path}"
-        SavedColumnType.AUDIO -> "audio_${column.path}"
-        SavedColumnType.VIDEO -> "video_${column.path}"
-        SavedColumnType.TEXT -> "txt_${column.path}"
-        SavedColumnType.PDF -> "pdf_${column.path}"
-        SavedColumnType.EPUB -> "epub_${column.path}"
-        SavedColumnType.SQLITE -> "sqlite_${column.path}"
-        SavedColumnType.JSON -> "json_${column.path}"
-        SavedColumnType.STRUCTURED -> "structured_${column.structuredFormat}_${column.path}"
-        SavedColumnType.TERMINAL -> "term_${column.path}"
-    }
-    return navigationColumnWidthKey(treeId, stableKey)
-}
-
-private fun normalizedColumnWidth(widthDp: Float?): Float? =
-    widthDp?.takeIf { it.isFinite() }?.coerceIn(MIN_COLUMN_WIDTH_DP, MAX_COLUMN_WIDTH_DP)
-
-private fun loadColumnWithSavedSort(
-    path: String,
-    directoryListingCache: DirectoryListingCache,
-    preferences: Map<String, DirectorySortPreference>
-): ColumnData = applyDirectorySortPreference(
-    ColumnData(path = path, items = directoryListingCache.listFiles(path)),
-    preferences[path]
-)
-
 @Composable
 fun ColumnFinder(
     startupDirectory: String? = null,
@@ -141,197 +100,13 @@ fun ColumnFinder(
     val initialTerminalStates = remember { database.load().terminalStates }
 
     var state by remember {
-        val restoredColumns = mutableListOf<ColumnType>()
-        val restoredIndices = mutableListOf<Int>()
-        val restoredSelectedPaths = mutableListOf<String?>()
-        val restoredTreeIds = mutableListOf<Long?>()
-
-        if (lastSession != null) {
-            if (lastSession.columns.isNotEmpty()) {
-                // Restore from new format
-                lastSession.columns.forEach { savedCol ->
-                    when (savedCol.type) {
-                        SavedColumnType.DIRECTORY -> {
-                            if (fileSystemProvider.isDirectory(savedCol.path)) {
-                                restoredColumns.add(
-                                    ColumnType.Directory(
-                                        loadColumnWithSavedSort(savedCol.path, directoryListingCache, settings.directorySortPreferences),
-                                        isPinned = savedCol.isPinned
-                                    )
-                                )
-                                restoredSelectedPaths.add(savedCol.selectedItemPath)
-                                restoredTreeIds.add(savedCol.treeId)
-                            }
-                        }
-                        SavedColumnType.IMAGE -> {
-                            val name = getFileName(savedCol.path)
-                            restoredColumns.add(ColumnType.ImagePreview(savedCol.path, name, savedCol.isPinned))
-                            restoredSelectedPaths.add(null)
-                            restoredTreeIds.add(savedCol.treeId)
-                        }
-                        SavedColumnType.AUDIO -> {
-                            val name = getFileName(savedCol.path)
-                            restoredColumns.add(ColumnType.AudioPreview(savedCol.path, name, savedCol.isPinned))
-                            restoredSelectedPaths.add(null)
-                            restoredTreeIds.add(savedCol.treeId)
-                        }
-                        SavedColumnType.VIDEO -> {
-                            val name = getFileName(savedCol.path)
-                            restoredColumns.add(ColumnType.VideoPreview(savedCol.path, name, savedCol.isPinned))
-                            restoredSelectedPaths.add(null)
-                            restoredTreeIds.add(savedCol.treeId)
-                        }
-                        SavedColumnType.TEXT -> {
-                            val name = getFileName(savedCol.path)
-                            restoredColumns.add(ColumnType.TextEditor(savedCol.path, name, savedCol.isPinned))
-                            restoredSelectedPaths.add(null)
-                            restoredTreeIds.add(savedCol.treeId)
-                        }
-                        SavedColumnType.PDF -> {
-                            val name = getFileName(savedCol.path)
-                            restoredColumns.add(ColumnType.PdfPreview(savedCol.path, name, savedCol.isPinned))
-                            restoredSelectedPaths.add(null)
-                            restoredTreeIds.add(savedCol.treeId)
-                        }
-                        SavedColumnType.EPUB -> {
-                            val name = getFileName(savedCol.path)
-                            restoredColumns.add(ColumnType.EpubPreview(savedCol.path, name, savedCol.isPinned))
-                            restoredSelectedPaths.add(null)
-                            restoredTreeIds.add(savedCol.treeId)
-                        }
-                        SavedColumnType.SQLITE -> {
-                            val name = getFileName(savedCol.path)
-                            restoredColumns.add(ColumnType.SqlitePreview(savedCol.path, name, savedCol.isPinned))
-                            restoredSelectedPaths.add(null)
-                            restoredTreeIds.add(savedCol.treeId)
-                        }
-                        SavedColumnType.JSON -> {
-                            try {
-                                loadStructuredTreeColumn(savedCol.path, fileSystemProvider::readText)
-                                restoredColumns.add(
-                                    ColumnType.StructuredPreview(
-                                        format = "json",
-                                        path = savedCol.path,
-                                        fileName = structuredPreviewTitle(savedCol.path, fileSystemProvider::readText),
-                                        isPinned = savedCol.isPinned
-                                    )
-                                )
-                                restoredSelectedPaths.add(null)
-                                restoredTreeIds.add(savedCol.treeId)
-                            } catch (_: Throwable) {
-                            }
-                        }
-                        SavedColumnType.STRUCTURED -> {
-                            val format = savedCol.structuredFormat
-                            if (format != null) {
-                                try {
-                                    loadStructuredTreeColumn(savedCol.path, fileSystemProvider::readText)
-                                    restoredColumns.add(
-                                        ColumnType.StructuredPreview(
-                                            format = format,
-                                            path = savedCol.path,
-                                            fileName = structuredPreviewTitle(savedCol.path, fileSystemProvider::readText),
-                                            isPinned = savedCol.isPinned
-                                        )
-                                    )
-                                    restoredSelectedPaths.add(null)
-                                    restoredTreeIds.add(savedCol.treeId)
-                                } catch (_: Throwable) {
-                                }
-                            }
-                        }
-                        SavedColumnType.TERMINAL -> {
-                            restoredColumns.add(
-                                ColumnType.Terminal(
-                                    savedCol.path,
-                                    isPinned = savedCol.isPinned
-                                )
-                            )
-                            restoredSelectedPaths.add(null)
-                            restoredTreeIds.add(savedCol.treeId)
-                        }
-                    }
-                }
-            } else if (lastSession.expandedPaths.isNotEmpty()) {
-                // Legacy restore
-                lastSession.expandedPaths.forEach { path ->
-                    if (fileSystemProvider.isDirectory(path)) {
-                        restoredColumns.add(ColumnType.Directory(loadColumnWithSavedSort(path, directoryListingCache, settings.directorySortPreferences)))
-                        restoredSelectedPaths.add(null)
-                        restoredTreeIds.add(null)
-                    } else {
-                        val name = getFileName(path)
-                        if (isImageFile(path)) {
-                            restoredColumns.add(ColumnType.ImagePreview(path, name))
-                            restoredSelectedPaths.add(null)
-                            restoredTreeIds.add(null)
-                        } else if (isAudioFile(path)) {
-                            restoredColumns.add(ColumnType.AudioPreview(path, name))
-                            restoredSelectedPaths.add(null)
-                            restoredTreeIds.add(null)
-                        } else if (isVideoFile(path)) {
-                            restoredColumns.add(ColumnType.VideoPreview(path, name))
-                            restoredSelectedPaths.add(null)
-                            restoredTreeIds.add(null)
-                        } else if (isTextFile(path)) {
-                            restoredColumns.add(ColumnType.TextEditor(path, name))
-                            restoredSelectedPaths.add(null)
-                            restoredTreeIds.add(null)
-                        } else if (isSqliteFile(path)) {
-                            restoredColumns.add(ColumnType.SqlitePreview(path, name))
-                        } else if (isStructuredTreeFile(path)) {
-                            restoredColumns.add(requireNotNull(structuredPreviewColumnForFile(path, name)))
-                            restoredSelectedPaths.add(null)
-                            restoredTreeIds.add(null)
-                        } else if (isEpubFile(path)) {
-                            restoredColumns.add(ColumnType.EpubPreview(path, name))
-                            restoredSelectedPaths.add(null)
-                            restoredTreeIds.add(null)
-                        } else if (isPdfFile(path)) {
-                            restoredColumns.add(ColumnType.PdfPreview(path, name))
-                            restoredSelectedPaths.add(null)
-                            restoredTreeIds.add(null)
-                        }
-                    }
-                }
-            }
-
-            // Restore selection indices
-            if (restoredColumns.isNotEmpty()) {
-                for (i in restoredColumns.indices) {
-                    val current = restoredColumns[i]
-                    val nextPath = restoredColumns.getOrNull(i + 1)?.path
-                    restoredIndices.add(
-                        if (current is ColumnType.Directory) {
-                            restoredDirectorySelectedIndex(
-                                items = current.data.items,
-                                savedSelectedPath = restoredSelectedPaths.getOrNull(i),
-                                nextColumnPath = nextPath
-                            )
-                        } else {
-                            -1
-                        }
-                    )
-                }
-            }
-        }
-
-        if (restoredColumns.isEmpty()) {
-            val savedStartPath = lastSession?.currentPath?.takeIf(fileSystemProvider::isDirectory)
-            val startPath = savedStartPath ?: fileSystemProvider.getUserHome()
-            restoredColumns.add(ColumnType.Directory(loadColumnWithSavedSort(startPath, directoryListingCache, settings.directorySortPreferences)))
-            restoredIndices.add(-1)
-            restoredTreeIds.add(null)
-        }
-
-        mutableStateOf(
-            FinderState(
-                columns = restoredColumns,
-                selectedIndices = restoredIndices,
-                terminalStates = initialTerminalStates,
-                treeIds = restoredTreeIds
-            )
-        )
+        mutableStateOf(restoredFinderState(
+            lastSession = lastSession,
+            fileSystemProvider = fileSystemProvider,
+            directoryListingCache = directoryListingCache,
+            settings = settings,
+            terminalStates = initialTerminalStates
+        ))
     }
 
     var columnWidthOverrides by remember {
@@ -474,13 +249,7 @@ fun ColumnFinder(
     LaunchedEffect(columns, focusedDirectoryPath, focusedTreeId) {
         if (initialDirectoryFocusRequested) return@LaunchedEffect
 
-        val activePath = activeDirectoryPath(columns, focusedDirectoryPath)
-        val focusIndex = focusedTreeIndex
-            ?.let { treeIndex -> activePath?.let { path -> state.navigationTreeDirectoryColumnIndex(treeIndex, path) } }
-            ?: columns.indexOfFirst { column ->
-                column is ColumnType.Directory && column.data.path == activePath
-            }.takeIf { it >= 0 }
-            ?: columns.indexOfLast { it is ColumnType.Directory }
+        val focusIndex = focusedDirectoryColumnIndex(state, focusedDirectoryPath, focusedTreeId)
         if (focusIndex >= 0) {
             requestedKeyboardFocusIdentity = navigationColumnIdentityForColumn(state, focusIndex)
             val directory = columns[focusIndex] as ColumnType.Directory
@@ -513,18 +282,7 @@ fun ColumnFinder(
 
     fun requestKeyboardFocusInActiveDirectory(focusFirstItem: Boolean) {
         val currentState = state
-        val activePath = activeDirectoryPath(currentState.columns, focusedDirectoryPath)
-        val activeTreeIndex = focusedTreeId?.let { treeId ->
-            currentState.navigationTrees.indexOfFirst { tree -> tree.id == treeId }.takeIf { it >= 0 }
-        }
-        val columnIndex = activeTreeIndex
-            ?.let { treeIndex ->
-                activePath?.let { path -> currentState.navigationTreeDirectoryColumnIndex(treeIndex, path) }
-            }
-            ?: currentState.columns.indexOfFirst { column ->
-                column is ColumnType.Directory && column.data.path == activePath
-            }.takeIf { it >= 0 }
-            ?: currentState.columns.indexOfLast { it is ColumnType.Directory }
+        val columnIndex = focusedDirectoryColumnIndex(currentState, focusedDirectoryPath, focusedTreeId)
         if (columnIndex < 0) return
 
         navigationColumnIdentityForColumn(currentState, columnIndex)?.let { identity ->
@@ -672,85 +430,12 @@ fun ColumnFinder(
     val savedActiveTreeId = savedActiveTreeIndex?.let { treeIndex ->
         state.navigationTrees.getOrNull(treeIndex)?.id
     }
-    val currentPath = (state.columns.lastOrNull { it is ColumnType.Directory } as? ColumnType.Directory)?.data?.path
-        ?: (state.columns.firstOrNull() as? ColumnType.Directory)?.data?.path
-        ?: fileSystemProvider.getUserHome()
-    val savedColumns = state.columns.mapIndexed { columnIndex, col ->
-        val treeId = state.navigationTreeIdForColumn(columnIndex)
-        val widthKey = treeId?.let { id -> navigationColumnWidthKey(id, columnStableKey(col)) }
-        val widthDp = widthKey?.let { columnWidthOverrides[it] }
-        val isPinnedTreeRoot = state.navigationTreeIndexOfColumn(columnIndex)?.let { it > 0 } == true &&
-            state.isNavigationTreeRootColumn(columnIndex)
-        val savedColumn = when (col) {
-            is ColumnType.Directory -> SavedColumn(
-                SavedColumnType.DIRECTORY,
-                col.path,
-                isPinned = isPinnedTreeRoot,
-                selectedItemPath = col.data.items
-                    .getOrNull(state.selectedIndices.getOrElse(columnIndex) { -1 })
-                    ?.path,
-                treeId = treeId
-            )
-            is ColumnType.ImagePreview -> SavedColumn(
-                SavedColumnType.IMAGE,
-                col.path,
-                isPinned = isPinnedTreeRoot,
-                treeId = treeId
-            )
-            is ColumnType.AudioPreview -> SavedColumn(
-                SavedColumnType.AUDIO,
-                col.path,
-                isPinned = isPinnedTreeRoot,
-                playbackPositionMs = audioPlaybackPositions[col.path]?.coerceAtLeast(0L) ?: 0L,
-                treeId = treeId
-            )
-            is ColumnType.VideoPreview -> SavedColumn(
-                SavedColumnType.VIDEO,
-                col.path,
-                isPinned = isPinnedTreeRoot,
-                playbackPositionMs = audioPlaybackPositions[col.path]?.coerceAtLeast(0L) ?: 0L,
-                treeId = treeId
-            )
-            is ColumnType.TextEditor -> SavedColumn(
-                SavedColumnType.TEXT,
-                col.path,
-                isPinned = isPinnedTreeRoot,
-                treeId = treeId
-            )
-            is ColumnType.EpubPreview -> SavedColumn(
-                SavedColumnType.EPUB,
-                col.path,
-                isPinned = isPinnedTreeRoot,
-                treeId = treeId
-            )
-            is ColumnType.SqlitePreview -> SavedColumn(
-                SavedColumnType.SQLITE,
-                col.path,
-                isPinned = isPinnedTreeRoot,
-                treeId = treeId
-            )
-            is ColumnType.StructuredPreview -> SavedColumn(
-                SavedColumnType.STRUCTURED,
-                col.path,
-                isPinned = isPinnedTreeRoot,
-                structuredFormat = col.format,
-                treeId = treeId
-            )
-            is ColumnType.PdfPreview -> SavedColumn(
-                SavedColumnType.PDF,
-                col.path,
-                isPinned = isPinnedTreeRoot,
-                treeId = treeId
-            )
-            is ColumnType.Terminal -> SavedColumn(
-                SavedColumnType.TERMINAL,
-                col.path,
-                isPinned = isPinnedTreeRoot,
-                treeId = treeId
-            )
-        }
-        savedColumn.copy(widthDp = widthDp)
-    }
+    val currentPath = lastDirectoryPath(state.columns, fileSystemProvider.getUserHome())
+    val savedColumns = savedColumnsFromFinderState(
+        state = state,
+        audioPlaybackPositions = audioPlaybackPositions,
+        columnWidthOverrides = columnWidthOverrides
+    )
     val expandedPreview = state.columns.getOrNull(expandedColumnIndex)
     val currentSessionSnapshot = SessionState(
         id = sessionId,
@@ -965,70 +650,12 @@ fun ColumnFinder(
             val remappedSettings = remapFileOperationSettings(settings, mappings)
             if (remappedSettings != settings) persistSettings(remappedSettings)
             val remappedTrees = mapNavigationTreeColumns(state) { _, _, _, oldColumn, oldSelectedIndex ->
-                val mappedPath = remapFilePath(oldColumn.path, mappings)
-                when (oldColumn) {
-                    is ColumnType.Directory -> {
-                        if (fileSystemProvider.isDirectory(mappedPath)) {
-                            val items = sortItems(
-                                directoryListingCache.listFiles(mappedPath),
-                                oldColumn.data.sortType,
-                                oldColumn.data.sortOrder
-                            )
-                            val oldSelectedPath = oldColumn.data.items
-                                .getOrNull(oldSelectedIndex)
-                                ?.path
-                                ?.let { remapFilePath(it, mappings) }
-                            val selectedIndex = oldSelectedPath?.let { selectedPath ->
-                                items.indexOfFirst { it.path == selectedPath }
-                            } ?: -1
-                            ColumnType.Directory(oldColumn.data.copy(path = mappedPath, items = items)) to selectedIndex
-                        } else {
-                            null
-                        }
-                    }
-                    is ColumnType.StructuredPreview -> {
-                        val location = structuredTreeLocation(oldColumn.path)
-                        if (location == null) {
-                            null
-                        } else {
-                            val mappedSource = remapFilePath(location.sourcePath, mappings)
-                            val exists = directoryListingCache.listFiles(getParentPath(mappedSource))
-                                .any { it.path == mappedSource }
-                            if (exists) {
-                                oldColumn.copy(
-                                    path = structuredTreePath(oldColumn.format, mappedSource, location.pointer)
-                                ) to -1
-                            } else {
-                                null
-                            }
-                        }
-                    }
-                    is ColumnType.ImagePreview,
-                    is ColumnType.AudioPreview,
-                    is ColumnType.VideoPreview,
-                    is ColumnType.TextEditor,
-                    is ColumnType.SqlitePreview,
-                    is ColumnType.PdfPreview,
-                    is ColumnType.EpubPreview -> {
-                        val exists = directoryListingCache.listFiles(getParentPath(mappedPath))
-                            .any { it.path == mappedPath }
-                        if (exists) {
-                            val previewColumn = when (oldColumn) {
-                                is ColumnType.ImagePreview -> oldColumn.copy(path = mappedPath, fileName = getFileName(mappedPath))
-                                is ColumnType.AudioPreview -> oldColumn.copy(path = mappedPath, fileName = getFileName(mappedPath))
-                                is ColumnType.VideoPreview -> oldColumn.copy(path = mappedPath, fileName = getFileName(mappedPath))
-                                is ColumnType.TextEditor -> oldColumn.copy(path = mappedPath, fileName = getFileName(mappedPath))
-                                is ColumnType.PdfPreview -> oldColumn.copy(path = mappedPath, fileName = getFileName(mappedPath))
-                                is ColumnType.EpubPreview -> oldColumn.copy(path = mappedPath, fileName = getFileName(mappedPath))
-                                is ColumnType.SqlitePreview -> oldColumn.copy(path = mappedPath, fileName = getFileName(mappedPath))
-                            }
-                            previewColumn to -1
-                        } else {
-                            null
-                        }
-                    }
-                    is ColumnType.Terminal -> oldColumn.copy(path = mappedPath) to -1
-                }
+                mapColumnAfterPathChanges(
+                    column = oldColumn,
+                    oldSelectedIndex = oldSelectedIndex,
+                    mappings = mappings,
+                    listDirectory = directoryListingCache::listFiles
+                )
             }
             val oldToNewColumnIndices = remappedTrees.oldToNewColumnIndices
 

@@ -1,0 +1,215 @@
+package com.github.gavr123456789.katana.ui.components
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import io.github.yuroyami.kiteplayer.StreamThumbnail
+import kotlinx.coroutines.delay
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+internal val mediaSpeedSteps = listOf(1.0, 1.25, 1.5, 1.75, 2.0)
+
+@Composable
+internal fun MediaControls(
+    positionMs: Long,
+    durationMs: Long,
+    isPlaying: Boolean,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onTogglePlayback: () -> Unit,
+    onSeekFraction: (Float) -> Unit,
+    onSeekFinished: () -> Unit,
+    onToggleFinished: () -> Unit,
+    showHoverPreview: Boolean = false,
+    requestPreview: (suspend (Long) -> MediaPreviewFrame?)? = null
+) {
+    val positionColor = MaterialTheme.colorScheme.primary
+    var hoverFraction by remember { mutableStateOf<Float?>(null) }
+    var hoverPreview by remember { mutableStateOf<MediaPreviewFrame?>(null) }
+    val hoverPositionMs = hoverFraction?.let { fraction ->
+        (durationMs * fraction).toLong().coerceIn(0L, durationMs.coerceAtLeast(0L))
+    }
+
+    LaunchedEffect(hoverPositionMs, showHoverPreview) {
+        if (!showHoverPreview || hoverPositionMs == null || durationMs <= 0) {
+            hoverPreview = null
+            return@LaunchedEffect
+        }
+        delay(140)
+        hoverPreview = requestPreview?.invoke(hoverPositionMs)
+    }
+
+    Column(
+        modifier = modifier.background(MaterialTheme.colorScheme.surface.copy(alpha = 0.90f))
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        if (showHoverPreview && durationMs > 0 && hoverPositionMs != null) {
+            Surface(
+                modifier = Modifier.padding(bottom = 4.dp).fillMaxWidth(),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+                shape = RoundedCornerShape(6.dp),
+                tonalElevation = 2.dp
+            ) {
+                Column(modifier = Modifier.padding(6.dp)) {
+                    val preview = hoverPreview
+                    if (preview != null) {
+                        val thumbnail = preview.thumbnail
+                        if (thumbnail != null) {
+                            MediaThumbnailPreview(
+                                bitmap = preview.bitmap,
+                                thumbnail = thumbnail,
+                                modifier = Modifier.fillMaxWidth().height(100.dp)
+                            )
+                        } else {
+                            Image(
+                                bitmap = preview.bitmap,
+                                contentDescription = null,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxWidth().height(100.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = formatMediaTime(hoverPositionMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clickable {
+                        onTogglePlayback()
+                        onToggleFinished()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = if (isPlaying) "Pause" else "Play",
+                    modifier = Modifier.size(26.dp),
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Text(
+                text = formatMediaTime(positionMs),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            MediaSliderCanvas(
+                value = if (durationMs > 0) {
+                    (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+                } else {
+                    0f
+                },
+                modifier = Modifier.weight(1f).height(16.dp),
+                enabled = enabled,
+                activeColor = positionColor,
+                inactiveColor = Color.White.copy(alpha = 0.28f),
+                onValueChange = { fraction -> onSeekFraction(fraction) },
+                onDragFinished = onSeekFinished,
+                onHoverFraction = { fraction -> hoverFraction = fraction }
+            )
+            Text(
+                text = formatMediaTime(durationMs),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+internal fun MediaThumbnailPreview(
+    bitmap: ImageBitmap,
+    thumbnail: StreamThumbnail,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current
+    var boxSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    Box(
+        modifier = modifier
+            .onSizeChanged { boxSize = it }
+            .background(Color.Black)
+    ) {
+        val regionWidth = if (thumbnail.width > 0) thumbnail.width else bitmap.width
+        val regionHeight = if (thumbnail.height > 0) thumbnail.height else bitmap.height
+        val scale = if (boxSize.width > 0 && boxSize.height > 0 && regionWidth > 0 && regionHeight > 0) {
+            min(
+                boxSize.width.toFloat() / regionWidth,
+                boxSize.height.toFloat() / regionHeight
+            )
+        } else {
+            0f
+        }
+        if (scale > 0f) {
+            Image(
+                bitmap = bitmap,
+                contentDescription = null,
+                modifier = Modifier
+                    .size(
+                        with(density) { (bitmap.width * scale).toDp() },
+                        with(density) { (bitmap.height * scale).toDp() }
+                    )
+                    .offset {
+                        IntOffset(
+                            -(thumbnail.x * scale).roundToInt(),
+                            -(thumbnail.y * scale).roundToInt()
+                        )
+                    }
+            )
+        }
+    }
+}
+
+
+internal fun mediaChapterEntryId(index: Int): String = "chapter-$index"
+
+internal fun formatMediaTime(positionMs: Long): String {
+    val totalSeconds = positionMs.coerceAtLeast(0L) / 1000L
+    return "${totalSeconds / 60}:${(totalSeconds % 60).toString().padStart(2, '0')}"
+}
+
+

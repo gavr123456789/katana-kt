@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -51,10 +49,6 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.isPrimaryPressed
-import androidx.compose.ui.input.pointer.isSecondaryPressed
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import com.github.gavr123456789.katana.AudioPlayback
 import com.github.gavr123456789.katana.AudioTrackInfo
@@ -269,86 +263,46 @@ fun AudioPreviewColumn(
         shape = shape
     ) {
         Column {
-            Surface(
-                modifier = Modifier.fillMaxWidth().treeHeaderReorderDrag(treeIndex, onTreeDragChanged),
-                color = if (isTargetSelected) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surfaceVariant,
-                contentColor = if (isTargetSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                else MaterialTheme.colorScheme.onSurfaceVariant
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(end = dimensions.scrollbarClearance),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .pointerInput(path) {
-                                awaitPointerEventScope {
-                                    while (true) {
-                                        val event = awaitPointerEvent()
-                                        if (event.type == PointerEventType.Press) {
-                                            if (event.buttons.isSecondaryPressed) {
-                                                focusRequester.requestFocus()
-                                                onHeaderRightClick()
-                                            } else if (event.buttons.isPrimaryPressed) {
-                                                focusRequester.requestFocus()
-                                                onHeaderClick()
-                                            }
-                                        }
-                                    }
-                                }
-                            },
-                        contentAlignment = Alignment.CenterStart
+            PreviewHeaderSurface(
+                path = path,
+                treeIndex = treeIndex,
+                onTreeDragChanged = onTreeDragChanged,
+                isTargetSelected = isTargetSelected,
+                dimensions = dimensions,
+                focusRequester = focusRequester,
+                onHeaderClick = onHeaderClick,
+                onHeaderRightClick = onHeaderRightClick,
+                title = {
+                    Row(
+                        modifier = Modifier.padding(
+                            horizontal = dimensions.rowHorizontalPadding,
+                            vertical = dimensions.rowVerticalPadding
+                        ),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(
-                                horizontal = dimensions.rowHorizontalPadding,
-                                vertical = dimensions.rowVerticalPadding
-                            ),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.MusicNote,
-                                contentDescription = null,
-                                modifier = Modifier.size(dimensions.headerIconSize)
-                            )
-                            Text(
-                                text = fileName,
-                                modifier = Modifier.padding(start = 8.dp),
-                                style = MaterialTheme.typography.titleSmall.copy(fontSize = dimensions.headerTextSize),
-                                maxLines = 1
-                            )
-                        }
-                    }
-                    WithTooltip("Previous preview") {
-                        IconButton(
-                            onClick = onNavigatePrevious,
-                            enabled = canNavigatePrevious,
-                            modifier = Modifier.size(dimensions.headerButtonSize)
-                        ) {
-                            Icon(
-                                Icons.Filled.ChevronLeft,
-                                contentDescription = "Previous preview",
-                                modifier = Modifier.size(dimensions.headerIconSize)
-                            )
-                        }
-                    }
-                    WithTooltip("Next preview") {
-                        IconButton(
-                            onClick = onNavigateNext,
-                            enabled = canNavigateNext,
-                            modifier = Modifier.size(dimensions.headerButtonSize)
-                        ) {
-                            Icon(
-                                Icons.Filled.ChevronRight,
-                                contentDescription = "Next preview",
-                                modifier = Modifier.size(dimensions.headerIconSize)
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Filled.MusicNote,
+                            contentDescription = null,
+                            modifier = Modifier.size(dimensions.headerIconSize)
+                        )
+                        Text(
+                            text = fileName,
+                            modifier = Modifier.padding(start = 8.dp),
+                            style = MaterialTheme.typography.titleSmall.copy(fontSize = dimensions.headerTextSize),
+                            maxLines = 1
+                        )
                     }
                 }
+            ) {
+PreviewNavigationButtons(
+                        canNavigatePrevious = canNavigatePrevious,
+                        canNavigateNext = canNavigateNext,
+                        onNavigatePrevious = onNavigatePrevious,
+                        onNavigateNext = onNavigateNext,
+                        dimensions = dimensions
+                    )
             }
+
 
             HorizontalDivider()
 
@@ -404,8 +358,8 @@ fun AudioPreviewColumn(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(formatAudioTime(positionMs.toLong()), style = MaterialTheme.typography.labelSmall)
-                    Text(formatAudioTime(track.durationMs), style = MaterialTheme.typography.labelSmall)
+                    Text(formatMediaTime(positionMs.toLong()), style = MaterialTheme.typography.labelSmall)
+                    Text(formatMediaTime(track.durationMs), style = MaterialTheme.typography.labelSmall)
                 }
 
                 Spacer(Modifier.height(8.dp))
@@ -428,7 +382,4 @@ fun AudioPreviewColumn(
 private const val AUDIO_SEEK_STEP_MS = 5_000L
 private const val AUDIO_POSITION_CHECKPOINT_MS = 1_000L
 
-private fun formatAudioTime(positionMs: Long): String {
-    val totalSeconds = (positionMs.coerceAtLeast(0) / 1000)
-    return "${totalSeconds / 60}:${(totalSeconds % 60).toString().padStart(2, '0')}"
-}
+
