@@ -96,7 +96,7 @@ internal fun TableData(
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         if (pageState.loading && page == null) {
-            CenterMessage { CircularProgressIndicator() }
+            CenterProgress()
             return@Column
         }
         if (pageState.error != null) {

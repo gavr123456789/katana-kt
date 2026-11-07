@@ -40,7 +40,9 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import com.github.gavr123456789.katana.models.NavigationTreeDuplicatePlacement
 import com.github.gavr123456789.katana.models.*
+import com.github.gavr123456789.katana.models.columnContextDirectoryPath
 import com.github.gavr123456789.katana.ui.components.*
 import com.github.gavr123456789.katana.ui.dialogs.ConflictResolutionDialog
 import com.github.gavr123456789.katana.ui.dialogs.FileCreationDialog
@@ -57,7 +59,9 @@ import com.github.gavr123456789.katana.data.SessionState
 import com.github.gavr123456789.katana.data.SavedColumn
 import com.github.gavr123456789.katana.data.SavedColumnType
 import com.github.gavr123456789.katana.data.MediaProgress
-import com.github.gavr123456789.katana.ui.AppTheme
+import com.github.gavr123456789.katana.ui.ThemeDefinition
+import com.github.gavr123456789.katana.ui.ThemeListDialog
+import com.github.gavr123456789.katana.ui.ThemeEditorDialog
 import com.github.gavr123456789.katana.ui.UiDimensions
 import com.github.gavr123456789.katana.ui.getDimensions
 import kotlinx.coroutines.Dispatchers
@@ -79,8 +83,11 @@ fun ColumnFinder(
     val database = remember { KatanaDatabase(fileSystemProvider) }
     val settingsManager = remember { SettingsManager(fileSystemProvider) }
     var settings by remember { mutableStateOf(settingsManager.load()) }
-    val currentTheme = AppTheme.fromId(settings.theme)
+    val currentTheme = settings.themes.firstOrNull { it.id == settings.theme }
+        ?: settings.themes.firstOrNull()
+        ?: ThemeDefinition.defaults().first()
     var showThemeDialog by remember { mutableStateOf(false) }
+    var editingThemeId by remember { mutableStateOf<String?>(null) }
     val dimensions = remember(settings.size) { getDimensions(settings.size) }
     var mountedVolumes by remember { mutableStateOf(emptyList<MountedVolume>()) }
     var recursiveDirectorySizeCache by remember(fileSystemProvider) {
@@ -367,6 +374,10 @@ fun ColumnFinder(
 
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    // small helper to show one line feedback
+    val showSnackbar: (String) -> Unit = { message ->
+        coroutineScope.launch { snackbarHostState.showSnackbar(message) }
+    }
     val reportOperationResult: (FileOperationResult) -> Unit = { result ->
         val firstFailure = result.failures.firstOrNull()?.message
         val message = if (firstFailure == null) result.summary() else "${result.summary()}: $firstFailure"
@@ -379,29 +390,38 @@ fun ColumnFinder(
             settings = nextSettings
             true
         } else {
-            coroutineScope.launch { snackbarHostState.showSnackbar("Could not save settings") }
+            showSnackbar("Could not save settings")
             false
         }
     }
 
-    val collapseFavoritesForPreview: () -> Unit = {
-        val next = collapseFavoritesForPreviewExpansion(
-            favoritesCollapsed = settings.favoritesCollapsed,
-            collapsedByPreviewExpansion = favoritesCollapsedByPreviewExpansion
-        )
+    // shared selection reset for all file operations
+    val clearFileSelection: () -> Unit = {
+        selectedFiles = emptySet()
+        selectionAnchor = null
+        isActionBarVisible = false
+        selectedTargetColumnIdentity = null
+    }
+    val applyFavoritesCollapse: (PreviewFavoritesCollapseState) -> Unit = { next ->
         val persisted = next.favoritesCollapsed == settings.favoritesCollapsed ||
             persistSettings(settings.copy(favoritesCollapsed = next.favoritesCollapsed))
         if (persisted) favoritesCollapsedByPreviewExpansion = next.collapsedByPreviewExpansion
     }
-
-    val restoreFavoritesAfterPreview: () -> Unit = {
-        val next = restoreFavoritesAfterPreviewCollapse(
-            favoritesCollapsed = settings.favoritesCollapsed,
-            collapsedByPreviewExpansion = favoritesCollapsedByPreviewExpansion
+    val collapseFavoritesForPreview: () -> Unit = {
+        applyFavoritesCollapse(
+            collapseFavoritesForPreviewExpansion(
+                favoritesCollapsed = settings.favoritesCollapsed,
+                collapsedByPreviewExpansion = favoritesCollapsedByPreviewExpansion
+            )
         )
-        val persisted = next.favoritesCollapsed == settings.favoritesCollapsed ||
-            persistSettings(settings.copy(favoritesCollapsed = next.favoritesCollapsed))
-        if (persisted) favoritesCollapsedByPreviewExpansion = next.collapsedByPreviewExpansion
+    }
+    val restoreFavoritesAfterPreview: () -> Unit = {
+        applyFavoritesCollapse(
+            restoreFavoritesAfterPreviewCollapse(
+                favoritesCollapsed = settings.favoritesCollapsed,
+                collapsedByPreviewExpansion = favoritesCollapsedByPreviewExpansion
+            )
+        )
     }
 
     LaunchedEffect(state, expandedPreviewIdentity) {
@@ -542,17 +562,14 @@ fun ColumnFinder(
                 replaceLastNavigationTreeRoot(state, rootColumn)
             }
             requestFinderState(nextState)
-            selectedFiles = emptySet()
-            selectionAnchor = null
-            isActionBarVisible = false
-            selectedTargetColumnIdentity = null
+            clearFileSelection()
             expandedPreviewIdentity = null
             restoreFavoritesAfterPreview()
             sortBarVisibleColumnIdentity = null
             imageToolBarVisibleColumnIdentity = null
             textEditorToolBarVisibleColumnIdentity = null
         } else {
-            coroutineScope.launch { snackbarHostState.showSnackbar("Folder is unavailable: $path") }
+            showSnackbar("Folder is unavailable: $path")
         }
     }
 
@@ -578,13 +595,13 @@ fun ColumnFinder(
             !exists -> {
                 val error = "File is no longer available: ${getFileName(path)}"
                 dirtyEditorSaveError = error
-                coroutineScope.launch { snackbarHostState.showSnackbar(error) }
+                showSnackbar(error)
                 false
             }
             !fileSystemProvider.writeText(path, text) -> {
                 val error = "Could not save ${getFileName(path)}"
                 dirtyEditorSaveError = error
-                coroutineScope.launch { snackbarHostState.showSnackbar(error) }
+                showSnackbar(error)
                 false
             }
             else -> {
@@ -766,6 +783,11 @@ fun ColumnFinder(
         selectedTargetColumnIdentity = null
     }
 
+    val reportAndSyncOperation: (FileOperationResult) -> Unit = { result ->
+        reportOperationResult(result)
+        if (result.successful > 0) syncStateAfterChange(result)
+    }
+
     val executeTransfer: (FileOperationPlan, ConflictPolicy) -> FileOperationResult = { plan, policy ->
         val result = fileOperationService.execute(plan.copy(conflictPolicy = policy))
         reportOperationResult(result)
@@ -773,10 +795,7 @@ fun ColumnFinder(
         if (showSelectedFilesDialog && result.successful > 0 && plan.operation == FileOperation.MOVE) {
             selectionPanelItemPaths = selectionPanelItemPaths - result.pathMappings.keys
         }
-        selectedFiles = emptySet()
-        selectionAnchor = null
-        isActionBarVisible = false
-        selectedTargetColumnIdentity = null
+        clearFileSelection()
         result
     }
 
@@ -791,23 +810,12 @@ fun ColumnFinder(
         } else {
             val targetColumn = state.navigationTrees[targetLocation.treeIndex]
                 .columns.getOrNull(targetLocation.columnIndex)
-            val targetDirectory = when (targetColumn) {
-                is ColumnType.Directory -> targetColumn.data.path
-                is ColumnType.ImagePreview -> getParentPath(targetColumn.path)
-                is ColumnType.AudioPreview -> getParentPath(targetColumn.path)
-                is ColumnType.VideoPreview -> getParentPath(targetColumn.path)
-                is ColumnType.TextEditor -> getParentPath(targetColumn.path)
-                is ColumnType.EpubPreview -> getParentPath(targetColumn.path)
-                is ColumnType.PdfPreview -> getParentPath(targetColumn.path)
-                is ColumnType.SqlitePreview -> getParentPath(targetColumn.path)
-                is ColumnType.StructuredPreview -> getParentPath(structuredPreviewSourcePath(targetColumn.path) ?: fileSystemProvider.getUserHome())
-                is ColumnType.Terminal -> targetColumn.path
-                null -> null
-            }
+            val targetDirectory = columnContextDirectoryPath(
+                targetColumn,
+                structuredFallback = fileSystemProvider.getUserHome()
+            )
             if (targetDirectory == null) {
-                coroutineScope.launch {
-                    snackbarHostState.showSnackbar("Choose a destination column first")
-                }
+                showSnackbar("Choose a destination column first")
             } else {
                 val plan = fileOperationService.plan(
                     operation = operation,
@@ -953,14 +961,11 @@ fun ColumnFinder(
                         sources = sources
                     )
                     val result = fileOperationService.execute(plan)
-                    reportOperationResult(result)
-                    syncStateAfterChange(result)
+                    reportAndSyncOperation(result)
                     if (showSelectedFilesDialog && result.successful > 0) {
                         selectionPanelItemPaths = selectionPanelItemPaths - sources.toSet()
                     }
-                    selectedFiles = emptySet()
-                    selectionAnchor = null
-                    isActionBarVisible = false
+                    clearFileSelection()
                     requestKeyboardFocusInActiveDirectory(focusFirstItem = false)
                 }
             }
@@ -982,12 +987,8 @@ fun ColumnFinder(
                 val result = withContext(Dispatchers.Default) {
                     fileOperationService.extractArchives(sources)
                 }
-                reportOperationResult(result)
-                if (result.successful > 0) syncStateAfterChange(result)
-                selectedFiles = emptySet()
-                selectionAnchor = null
-                isActionBarVisible = false
-                selectedTargetColumnIdentity = null
+                reportAndSyncOperation(result)
+                clearFileSelection()
             }
         }
     }
@@ -1024,8 +1025,7 @@ fun ColumnFinder(
                 val result = withContext(Dispatchers.Default) {
                     fileOperationService.createArchive(sources, destinationDirectory)
                 }
-                reportOperationResult(result)
-                if (result.successful > 0) syncStateAfterChange(result)
+                reportAndSyncOperation(result)
                 val createdArchivePath = result.pathMappings[""]
                 if (showSelectedFilesDialog && createdArchivePath != null) {
                     // keep only the new archive selected and mark it temporary
@@ -1035,10 +1035,7 @@ fun ColumnFinder(
                     selectionPanelItemPaths = selectionPanelItemPaths + createdArchivePath
                     isActionBarVisible = true
                 } else {
-                    selectedFiles = emptySet()
-                    selectionAnchor = null
-                    isActionBarVisible = false
-                    selectedTargetColumnIdentity = null
+                    clearFileSelection()
                 }
             }
         }
@@ -1058,9 +1055,7 @@ fun ColumnFinder(
                     clipboardFiles = topLevelFilePaths(selectedFiles.toList())
                     clipboardMode = if (command == FileKeyboardCommand.COPY) ClipboardMode.COPY else ClipboardMode.MOVE
                     val verb = if (command == FileKeyboardCommand.COPY) "Copied" else "Cut"
-                    coroutineScope.launch {
-                        snackbarHostState.showSnackbar("$verb ${clipboardFiles.size} item(s); paste into a destination")
-                    }
+                    showSnackbar("$verb ${clipboardFiles.size} item(s); paste into a destination")
                 }
             }
             FileKeyboardCommand.PASTE -> {
@@ -1100,7 +1095,7 @@ fun ColumnFinder(
     @Suppress("DEPRECATION") // Shared text clipboard bridge; the replacement needs platform-specific ClipEntry creation.
     val clipboardManager = LocalClipboardManager.current
 
-    MaterialTheme(colorScheme = currentTheme.scheme) {
+    MaterialTheme(colorScheme = currentTheme.toColorScheme()) {
         Box(modifier = Modifier.fillMaxSize()) {
             Column(
                 modifier = Modifier
@@ -1167,12 +1162,7 @@ fun ColumnFinder(
                 allSelectedAreFavorites = selectedFiles.isNotEmpty() &&
                     selectedFiles.all { fileSystemProvider.isDirectory(it) && it in settings.favoritePaths },
                 onToggleFavorites = toggleSelectedFavorites,
-                onDismiss = {
-                    selectedFiles = setOf()
-                    selectionAnchor = null
-                    selectedTargetColumnIdentity = null
-                    isActionBarVisible = false
-                }
+                onDismiss = clearFileSelection
             )
 
             // Rename Dialog
@@ -1183,36 +1173,10 @@ fun ColumnFinder(
                     onConfirm = {
                         coroutineScope.launch {
                             // Perform rename operation
-                            val filesToRename = selectedFiles.toList()
-                            val patternText = renamePattern.text
-
-                            val renameTargets = filesToRename.mapIndexed { index, filePath ->
-                                // Extract file name and directory from path
-                                val directory = getParentPath(filePath)
-                                val fileName = getFileName(filePath)
-
-                                val newName = if (filesToRename.size == 1) {
-                                    // Single file: use pattern as is (already contains full filename with extension)
-                                    patternText
-                                } else {
-                                    // Multiple files: extract name and extension, apply template
-                                    val lastDot = fileName.lastIndexOf('.')
-                                    val originalName = if (lastDot > 0) fileName.substring(0, lastDot) else fileName
-                                    val extension = if (lastDot > 0) fileName.substring(lastDot) else ""
-
-                                    // Replace [name] with original name and add counter
-                                    val counter = index + 1
-                                    patternText.replace("[name]", originalName) + " $counter" + extension
-                                }
-
-                                val newPath = if (directory.isNotEmpty()) {
-                                    "$directory/$newName"
-                                } else {
-                                    newName
-                                }
-
-                                filePath to newPath
-                            }.toMap()
+                            val renameTargets = buildRenameTargets(
+                                paths = selectedFiles.toList(),
+                                pattern = renamePattern.text
+                            )
 
                             val result = fileOperationService.rename(renameTargets)
                             reportOperationResult(result)
@@ -1250,21 +1214,12 @@ fun ColumnFinder(
                             ?.let { location ->
                                 state.navigationTrees[location.treeIndex].columns.getOrNull(location.columnIndex)
                             }
-                        val targetDirectory = when (val target = targetColumn) {
-                            is ColumnType.Directory -> target.data.path
-                            is ColumnType.ImagePreview -> getParentPath(target.path)
-                            is ColumnType.AudioPreview -> getParentPath(target.path)
-                            is ColumnType.VideoPreview -> getParentPath(target.path)
-                            is ColumnType.TextEditor -> getParentPath(target.path)
-                            is ColumnType.EpubPreview -> getParentPath(target.path)
-                            is ColumnType.PdfPreview -> getParentPath(target.path)
-                            is ColumnType.SqlitePreview -> getParentPath(target.path)
-                            is ColumnType.StructuredPreview -> getParentPath(structuredPreviewSourcePath(target.path) ?: fileSystemProvider.getUserHome())
-                            is ColumnType.Terminal -> target.path
-                            null -> state.navigationTrees.asReversed()
-                                .firstNotNullOfOrNull { tree -> tree.columns.lastOrNull { it is ColumnType.Directory }?.path }
-                                ?: fileSystemProvider.getUserHome()
-                        }
+                        val targetDirectory = columnContextDirectoryPath(
+                            targetColumn,
+                            structuredFallback = fileSystemProvider.getUserHome()
+                        ) ?: state.navigationTrees.asReversed()
+                            .firstNotNullOfOrNull { tree -> tree.columns.lastOrNull { it is ColumnType.Directory }?.path }
+                            ?: fileSystemProvider.getUserHome()
                         val groupingSources = createFolderFromSelectionPaths
                         val createParentDirectory = if (folder && groupingSources != null) {
                             createFolderParentPath ?: targetDirectory
@@ -1282,9 +1237,7 @@ fun ColumnFinder(
                             if (folder && groupingSources != null) {
                                 val createdFolderPath = result.pathMappings[""]
                                 if (createdFolderPath == null) {
-                                    coroutineScope.launch {
-                                        snackbarHostState.showSnackbar("Could not locate the new folder")
-                                    }
+                                    showSnackbar("Could not locate the new folder")
                                 } else {
                                     val initialPlan = fileOperationService.plan(
                                         operation = FileOperation.MOVE,
@@ -2191,8 +2144,17 @@ fun ColumnFinder(
                                             onKeyboardFocusedItemChanged = { item ->
                                                 if (!isFolderPreview) {
                                                     val sourceIdentity = navigationColumnIdentityForColumn(state, columnIndex)
+                                                    // already open preview wins over transient keyboard preview
+                                                    val nextColumn = sourceIdentity
+                                                        ?.let { identity -> navigationTreeColumnLocation(state, identity) }
+                                                        ?.let { location ->
+                                                            state.navigationTrees.getOrNull(location.treeIndex)
+                                                                ?.columns?.getOrNull(location.columnIndex + 1)
+                                                        }
+                                                    val nextColumnShowsItem = nextColumn != null &&
+                                                        item != null && nextColumn.path == item.path
                                                     keyboardFolderPreviewTarget = item
-                                                        ?.takeIf { it.isDirectory }
+                                                        ?.takeIf { it.isDirectory && !nextColumnShowsItem }
                                                         ?.let { folder ->
                                                             sourceIdentity?.let { identity ->
                                                                 KeyboardFolderPreviewTarget(
@@ -2202,7 +2164,7 @@ fun ColumnFinder(
                                                             }
                                                         }
                                                     keyboardFilePreviewTarget = item
-                                                        ?.takeIf { !it.isDirectory }
+                                                        ?.takeIf { !it.isDirectory && !nextColumnShowsItem }
                                                         ?.let { file ->
                                                             sourceIdentity?.let { identity ->
                                                                 KeyboardFilePreviewTarget(
@@ -2398,7 +2360,7 @@ fun ColumnFinder(
                                                     }
                                                 }
                                             },
-                                            onCopyColumn = {
+                                            onCopyColumn = { placement ->
                                                 if (isFolderPreview) {
                                                     val (target, opened) = openFolderPreview()
                                                         ?: return@DirectoryColumn
@@ -2407,20 +2369,26 @@ fun ColumnFinder(
                                                     val location = navigationTreeColumnLocation(opened.state, identity)
                                                         ?: return@DirectoryColumn
                                                     val sourceTree = opened.state.navigationTrees[location.treeIndex]
-                                                    val nextState = duplicateNavigationTreeFromColumn(opened.state, identity)
-                                                        ?: return@DirectoryColumn
-                                                    val duplicateTreeId =
-                                                        (opened.state.navigationTrees.maxOfOrNull { it.id } ?: 0L) + 1L
-                                                    val copiedWidths = sourceTree.columns.drop(location.columnIndex).mapNotNull { copiedColumn ->
+                                                    val duplicate = duplicateNavigationTreeFromColumn(
+                                                        opened.state,
+                                                        identity,
+                                                        placement
+                                                    ) ?: return@DirectoryColumn
+                                                    val copiedWidths = sourceTree.columns.withIndex().mapNotNull { (index, copiedColumn) ->
                                                         val width = columnWidthOverrides[
                                                             navigationColumnWidthKey(sourceTree.id, columnStableKey(copiedColumn))
                                                         ] ?: return@mapNotNull null
-                                                        navigationColumnWidthKey(duplicateTreeId, columnStableKey(copiedColumn)) to width
+                                                        val nextTreeId = if (index <= location.columnIndex) {
+                                                            duplicate.sourceTreeId
+                                                        } else {
+                                                            duplicate.duplicateTreeId
+                                                        }
+                                                        navigationColumnWidthKey(nextTreeId, columnStableKey(copiedColumn)) to width
                                                     }.toMap()
                                                     if (copiedWidths.isNotEmpty()) {
                                                         columnWidthOverrides = columnWidthOverrides + copiedWidths
                                                     }
-                                                    requestFinderState(nextState) {
+                                                    requestFinderState(duplicate.state) {
                                                         if (keyboardFolderPreviewTarget == target) {
                                                             keyboardFolderPreviewTarget = null
                                                         }
@@ -2431,20 +2399,23 @@ fun ColumnFinder(
                                                     val location = navigationTreeColumnLocation(state, identity)
                                                         ?: return@DirectoryColumn
                                                     val sourceTree = state.navigationTrees[location.treeIndex]
-                                                    val nextState = duplicateNavigationTreeFromColumn(state, identity)
+                                                    val duplicate = duplicateNavigationTreeFromColumn(state, identity, placement)
                                                         ?: return@DirectoryColumn
-                                                    val duplicateTreeId =
-                                                        (state.navigationTrees.maxOfOrNull { it.id } ?: 0L) + 1L
-                                                    val copiedWidths = sourceTree.columns.drop(location.columnIndex).mapNotNull { copiedColumn ->
+                                                    val copiedWidths = sourceTree.columns.withIndex().mapNotNull { (index, copiedColumn) ->
                                                         val width = columnWidthOverrides[
                                                             navigationColumnWidthKey(sourceTree.id, columnStableKey(copiedColumn))
                                                         ] ?: return@mapNotNull null
-                                                        navigationColumnWidthKey(duplicateTreeId, columnStableKey(copiedColumn)) to width
+                                                        val nextTreeId = if (index <= location.columnIndex) {
+                                                            duplicate.sourceTreeId
+                                                        } else {
+                                                            duplicate.duplicateTreeId
+                                                        }
+                                                        navigationColumnWidthKey(nextTreeId, columnStableKey(copiedColumn)) to width
                                                     }.toMap()
                                                     if (copiedWidths.isNotEmpty()) {
                                                         columnWidthOverrides = columnWidthOverrides + copiedWidths
                                                     }
-                                                    requestFinderState(nextState)
+                                                    requestFinderState(duplicate.state)
                                                 }
                                             },
                                             collapsedGroupTitles = settings.collapsedDirectoryGroups[column.data.path]
@@ -3086,9 +3057,7 @@ fun ColumnFinder(
                         text = displayedActivePath,
                         modifier = Modifier.weight(1f).clickable(onClickLabel = "Copy path") {
                             clipboardManager.setText(AnnotatedString(displayedActivePath))
-                            coroutineScope.launch {
-                                snackbarHostState.showSnackbar("Path copied to clipboard")
-                            }
+                            showSnackbar("Path copied to clipboard")
                         },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -3096,60 +3065,45 @@ fun ColumnFinder(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     if (onRequestDirectoryAccess != null) {
-                        IconButton(
-                            onClick = { onRequestDirectoryAccess(openDirectoryRoot) },
-                            modifier = Modifier.size(dimensions.headerButtonSize)
-                        ) {
-                            Icon(
-                                Icons.Filled.FolderOpen,
-                                contentDescription = "Choose folder from Files",
-                                modifier = Modifier.size(dimensions.headerIconSize)
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = { createDialogFolder = false; createItemName = "" },
-                        modifier = Modifier.size(dimensions.headerButtonSize)
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.NoteAdd,
-                            contentDescription = "Create file",
-                            modifier = Modifier.size(dimensions.headerIconSize)
+                        PreviewHeaderIconButton(
+                            tooltip = "Choose folder from Files",
+                            icon = Icons.Filled.FolderOpen,
+                            contentDescription = "Choose folder from Files",
+                            dimensions = dimensions,
+                            onClick = { onRequestDirectoryAccess(openDirectoryRoot) }
                         )
                     }
-                    IconButton(
-                        onClick = { createDialogFolder = true; createItemName = "" },
-                        modifier = Modifier.size(dimensions.headerButtonSize)
-                    ) {
-                        Icon(
-                            Icons.Filled.CreateNewFolder,
-                            contentDescription = "Create folder",
-                            modifier = Modifier.size(dimensions.headerIconSize)
-                        )
-                    }
-                    IconButton(
+                    PreviewHeaderIconButton(
+                        tooltip = "Create file",
+                        icon = Icons.AutoMirrored.Filled.NoteAdd,
+                        contentDescription = "Create file",
+                        dimensions = dimensions,
+                        onClick = { createDialogFolder = false; createItemName = "" }
+                    )
+                    PreviewHeaderIconButton(
+                        tooltip = "Create folder",
+                        icon = Icons.Filled.CreateNewFolder,
+                        contentDescription = "Create folder",
+                        dimensions = dimensions,
+                        onClick = { createDialogFolder = true; createItemName = "" }
+                    )
+                    PreviewHeaderIconButton(
+                        tooltip = "Open trash",
+                        icon = Icons.Filled.DeleteOutline,
+                        contentDescription = "Open trash",
+                        dimensions = dimensions,
                         onClick = {
-                            trashListing = fileOperationService.listTrash()
-                            showTrashDialog = true
-                        },
-                        modifier = Modifier.size(dimensions.headerButtonSize)
-                    ) {
-                        Icon(
-                            Icons.Filled.DeleteOutline,
-                            contentDescription = "Open trash",
-                            modifier = Modifier.size(dimensions.headerIconSize)
+                        trashListing = fileOperationService.listTrash()
+                        showTrashDialog = true
+                        }
                         )
-                    }
-                    IconButton(
-                        onClick = { showThemeDialog = true },
-                        modifier = Modifier.size(dimensions.headerButtonSize)
-                    ) {
-                        Icon(
-                            Icons.Filled.Settings,
-                            contentDescription = "Choose theme",
-                            modifier = Modifier.size(dimensions.headerIconSize)
-                        )
-                    }
+                        PreviewHeaderIconButton(
+                        tooltip = "Choose theme",
+                        icon = Icons.Filled.Settings,
+                        contentDescription = "Choose theme",
+                        dimensions = dimensions,
+                        onClick = { showThemeDialog = true }
+                    )
                 }
 
                 SqliteDatabaseBar(
@@ -3161,43 +3115,56 @@ fun ColumnFinder(
             }
             }
             if (showThemeDialog) {
-                AlertDialog(
-                    onDismissRequest = { showThemeDialog = false },
-                    title = { Text("Theme") },
-                    text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            AppTheme.entries.forEach { themeOption ->
-                                TextButton(
-                                    onClick = {
-                                        if (settings.theme != themeOption.id) {
-                                            persistSettings(settings.copy(theme = themeOption.id))
-                                        }
-                                        showThemeDialog = false
-                                    },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Icon(
-                                        Icons.Filled.Check,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
-                                        tint = if (themeOption == currentTheme) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            Color.Transparent
-                                        }
-                                    )
-                                    Spacer(Modifier.width(10.dp))
-                                    Text(themeOption.label)
-                                }
-                            }
+                ThemeListDialog(
+                    themes = settings.themes,
+                    selectedThemeId = settings.theme,
+                    onSelect = { theme ->
+                        if (settings.theme != theme.id) {
+                            persistSettings(settings.copy(theme = theme.id))
+                        }
+                        showThemeDialog = false
+                    },
+                    onEdit = { theme ->
+                        editingThemeId = theme.id
+                        showThemeDialog = false
+                    },
+                    onCreate = {
+                        val base = currentTheme
+                        val newTheme = base.copy(
+                            id = "custom_" + getCurrentTimeMillis(),
+                            label = "New theme"
+                        )
+                        if (persistSettings(settings.copy(themes = settings.themes + newTheme))) {
+                            editingThemeId = newTheme.id
+                            showThemeDialog = false
                         }
                     },
-                    confirmButton = {},
-                    dismissButton = {
-                        TextButton(onClick = { showThemeDialog = false }) {
-                            Text("Close")
+                    onClose = { showThemeDialog = false }
+                )
+            }
+
+            val editingTheme = editingThemeId?.let { id -> settings.themes.firstOrNull { it.id == id } }
+            if (editingTheme != null) {
+                ThemeEditorDialog(
+                    theme = editingTheme,
+                    canDelete = settings.themes.size > 1,
+                    onSave = { updated ->
+                        val nextThemes = settings.themes.map {
+                            if (it.id == updated.id) updated else it
                         }
-                    }
+                        persistSettings(settings.copy(themes = nextThemes))
+                    },
+                    onDelete = {
+                        val nextThemes = settings.themes.filterNot { it.id == editingTheme.id }
+                        val nextSelectedId = if (settings.theme == editingTheme.id) {
+                            nextThemes.first().id
+                        } else {
+                            settings.theme
+                        }
+                        persistSettings(settings.copy(themes = nextThemes, theme = nextSelectedId))
+                        editingThemeId = null
+                    },
+                    onClose = { editingThemeId = null }
                 )
             }
 

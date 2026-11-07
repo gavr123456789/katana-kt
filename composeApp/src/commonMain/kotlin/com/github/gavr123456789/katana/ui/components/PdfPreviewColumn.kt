@@ -291,12 +291,12 @@ fun PdfPreviewColumn(
         content = {
             val currentViewerState = viewerState
             when {
-                loadedDocument == null -> CenterMessage { CircularProgressIndicator() }
+                loadedDocument == null -> CenterProgress()
                 loadedDocument?.document == null -> CenterMessage(
                     title = "Unable to preview document",
                     detail = loadedDocument?.error.orEmpty()
                 )
-                currentViewerState == null -> CenterMessage { CircularProgressIndicator() }
+                currentViewerState == null -> CenterProgress()
                 else -> DocumentViewer(
                         state = currentViewerState,
                         layout = readerLayout,

@@ -1,11 +1,8 @@
 package com.github.gavr123456789.katana.ui.components
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -13,11 +10,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.github.gavr123456789.katana.models.NavigationTreeDuplicatePlacement
 import com.github.gavr123456789.katana.models.ColumnData
 import com.github.gavr123456789.katana.models.FileSystemItem
 import com.github.gavr123456789.katana.models.loadStructuredTreeColumn
@@ -61,21 +57,14 @@ fun StructuredTreePreviewColumn(
         }
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
-        shape = shape
+    PreviewColumnShell(
+        shape = shape,
+        focusable = false
     ) {
         val data = columnData
         when {
-            error != null -> StructuredTreeMessage("Unable to preview $format", error)
-            data == null -> Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator()
-            }
+            error != null -> CenterMessage(title = "Unable to preview $format", detail = error)
+            data == null -> CenterProgress()
             else -> DirectoryColumn(
                 columnData = data,
                 fileSystemProvider = null,
@@ -123,19 +112,5 @@ fun StructuredTreePreviewColumn(
                 isLoading = false
             )
         }
-    }
-}
-
-@Composable
-private fun StructuredTreeMessage(title: String, detail: String?) {
-    Box(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = if (detail.isNullOrBlank()) title else "$title\n\n$detail",
-            style = MaterialTheme.typography.bodyMedium,
-            textAlign = TextAlign.Center
-        )
     }
 }

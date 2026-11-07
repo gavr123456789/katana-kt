@@ -1,5 +1,6 @@
 package com.github.gavr123456789.katana.ui.components
 
+import com.github.gavr123456789.katana.models.NavigationTreeDuplicatePlacement
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -44,7 +45,7 @@ internal fun DirectoryColumnHeader(
     onCloseColumn: () -> Unit,
     onOpenTerminal: () -> Unit,
     onOpenNativeTerminal: () -> Unit,
-    onCopyColumn: () -> Unit
+    onCopyColumn: (NavigationTreeDuplicatePlacement) -> Unit
 ) {
     var headerLeftInWindow by remember { mutableFloatStateOf(0f) }
             Surface(

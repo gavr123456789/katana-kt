@@ -101,22 +101,6 @@ class FinderState private constructor(
         return FinderState(reconcileNavigationTrees(navigationTrees, slices), terminalStates)
     }
 
-    /** Preserves tree IDs by ordinal for path remaps that change every path but not tree order. */
-    fun copyPreservingTreeIdsByOrdinal(
-        columns: List<ColumnType>,
-        selectedIndices: List<Int>,
-        terminalStates: Map<String, TerminalData> = this.terminalStates
-    ): FinderState {
-        val slices = splitNavigationTrees(columns, selectedIndices)
-        if (slices.size != navigationTrees.size) {
-            return copy(columns, selectedIndices, terminalStates)
-        }
-        val nextTrees = slices.mapIndexed { index, slice ->
-            NavigationTreeState(navigationTrees[index].id, slice.columns, slice.selectedIndices)
-        }
-        return FinderState(nextTrees, terminalStates)
-    }
-
     fun copyWithNavigationTrees(
         navigationTrees: List<NavigationTreeState>,
         terminalStates: Map<String, TerminalData> = this.terminalStates
@@ -367,32 +351,62 @@ private fun copyColumnPinned(column: ColumnType, isPinned: Boolean): ColumnType 
     is ColumnType.Terminal -> column.copy(isPinned = isPinned)
 }
 
-/** Splits a tree after a stable column identity, keeping the original ID on its existing root. */
-fun duplicateNavigationTreeFromColumn(state: FinderState, identity: NavigationColumnIdentity): FinderState? {
+/** Splits a tree after a stable column identity and keeps its id on the copy */
+enum class NavigationTreeDuplicatePlacement {
+    AfterSourceTree,
+    AtListEnd
+}
+
+data class NavigationTreeDuplicateTransition(
+    val state: FinderState,
+    val sourceTreeId: Long,
+    val duplicateTreeId: Long
+)
+
+fun duplicateNavigationTreeFromColumn(
+    state: FinderState,
+    identity: NavigationColumnIdentity,
+    placement: NavigationTreeDuplicatePlacement = NavigationTreeDuplicatePlacement.AfterSourceTree
+): NavigationTreeDuplicateTransition? {
     val location = navigationTreeColumnLocation(state, identity) ?: return null
     val treeIndex = location.treeIndex
     val localIndex = location.columnIndex
     val tree = state.navigationTrees[treeIndex]
+    val nextTreeId = (state.navigationTrees.maxOfOrNull { it.id } ?: 0L) + 1L
     val originalTree = tree.copy(
+        id = nextTreeId,
         columns = tree.columns.take(localIndex + 1),
         selectedIndices = tree.selectedIndices.take(localIndex + 1)
     )
+    // the copy keeps the old id so moved previews retain their composition keys
     val duplicateTree = NavigationTreeState(
-        id = (state.navigationTrees.maxOfOrNull { it.id } ?: 0L) + 1L,
+        id = tree.id,
         columns = listOf(copyColumnPinned(tree.columns[localIndex], true)) + tree.columns.drop(localIndex + 1),
         selectedIndices = listOf(-1) + tree.selectedIndices.drop(localIndex + 1)
     )
     val nextTrees = state.navigationTrees.toMutableList().apply {
         this[treeIndex] = originalTree
-        add(treeIndex + 1, duplicateTree)
+        if (placement == NavigationTreeDuplicatePlacement.AtListEnd) {
+            add(duplicateTree)
+        } else {
+            add(treeIndex + 1, duplicateTree)
+        }
     }
-    return state.copyWithNavigationTrees(nextTrees)
+    return NavigationTreeDuplicateTransition(
+        state = state.copyWithNavigationTrees(nextTrees),
+        sourceTreeId = nextTreeId,
+        duplicateTreeId = tree.id
+    )
 }
 
 /** Compatibility adapter for callers that still address a column by its flattened UI index. */
-fun duplicateNavigationTreeFromColumn(state: FinderState, columnIndex: Int): FinderState? =
+fun duplicateNavigationTreeFromColumn(
+    state: FinderState,
+    columnIndex: Int,
+    placement: NavigationTreeDuplicatePlacement = NavigationTreeDuplicatePlacement.AfterSourceTree
+): NavigationTreeDuplicateTransition? =
     navigationColumnIdentityForColumn(state, columnIndex)?.let { identity ->
-        duplicateNavigationTreeFromColumn(state, identity)
+        duplicateNavigationTreeFromColumn(state, identity, placement)
     }
 
 data class ClosedColumnTransition(

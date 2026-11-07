@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -37,7 +36,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -252,56 +250,28 @@ fun AudioPreviewColumn(
         }
     }
 
-    Surface(
-        modifier = Modifier
-            .fillMaxSize()
-            .focusRequester(focusRequester)
-            .onPreviewKeyEvent(onPreviewKeyEvent)
-            .focusable(),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
-        shape = shape
+    PreviewColumnShell(
+        shape = shape,
+        focusRequester = focusRequester,
+        onPreviewKeyEvent = onPreviewKeyEvent
     ) {
         Column {
-            PreviewHeaderSurface(
+            PreviewNavHeaderSurface(
                 path = path,
                 treeIndex = treeIndex,
                 onTreeDragChanged = onTreeDragChanged,
                 isTargetSelected = isTargetSelected,
                 dimensions = dimensions,
                 focusRequester = focusRequester,
+                canNavigatePrevious = canNavigatePrevious,
+                canNavigateNext = canNavigateNext,
+                onNavigatePrevious = onNavigatePrevious,
+                onNavigateNext = onNavigateNext,
                 onHeaderClick = onHeaderClick,
                 onHeaderRightClick = onHeaderRightClick,
-                title = {
-                    Row(
-                        modifier = Modifier.padding(
-                            horizontal = dimensions.rowHorizontalPadding,
-                            vertical = dimensions.rowVerticalPadding
-                        ),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.MusicNote,
-                            contentDescription = null,
-                            modifier = Modifier.size(dimensions.headerIconSize)
-                        )
-                        Text(
-                            text = fileName,
-                            modifier = Modifier.padding(start = 8.dp),
-                            style = MaterialTheme.typography.titleSmall.copy(fontSize = dimensions.headerTextSize),
-                            maxLines = 1
-                        )
-                    }
-                }
-            ) {
-PreviewNavigationButtons(
-                        canNavigatePrevious = canNavigatePrevious,
-                        canNavigateNext = canNavigateNext,
-                        onNavigatePrevious = onNavigatePrevious,
-                        onNavigateNext = onNavigateNext,
-                        dimensions = dimensions
-                    )
-            }
+                titleIcon = Icons.Filled.MusicNote,
+                titleText = fileName
+            ) {}
 
 
             HorizontalDivider()

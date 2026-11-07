@@ -190,9 +190,11 @@ internal fun DocumentViewer(
         }
 
         if (isSearchVisible) {
-            OutlinedTextField(
+            PreviewSearchField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
+                onClear = { searchQuery = "" },
+                placeholder = "Find text",
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(12.dp)
@@ -215,9 +217,7 @@ internal fun DocumentViewer(
                             else -> false
                         }
                     },
-                singleLine = true,
-                placeholder = { Text("Find text") },
-                trailingIcon = {
+                trailingContent = {
                     Text(
                         text = if (isSearching) "..." else searchMessage.orEmpty(),
                         style = MaterialTheme.typography.bodySmall,

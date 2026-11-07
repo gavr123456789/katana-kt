@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -161,11 +160,10 @@ fun StructuredPreviewColumn(
         }
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize().onPreviewKeyEvent(onPreviewKeyEvent),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
-        shape = shape
+    PreviewColumnShell(
+        shape = shape,
+        onPreviewKeyEvent = onPreviewKeyEvent,
+        focusable = false
     ) {
         Column {
             StructuredPreviewHeader(

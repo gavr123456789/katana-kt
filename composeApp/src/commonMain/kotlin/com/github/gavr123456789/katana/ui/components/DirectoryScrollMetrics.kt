@@ -37,15 +37,6 @@ internal class DirectoryItemMetrics(
         return prefix
     }
 
-    fun estimatedAverageItemHeightPx(layoutInfo: LazyListLayoutInfo): Float {
-        val visibleItems = layoutInfo.visibleItemsInfo
-        if (visibleItems.isEmpty()) return 0f
-        if (visibleItems.size == 1) return visibleItems.first().size.toFloat()
-        val first = visibleItems.first()
-        val last = visibleItems.last()
-        val visibleHeight = last.offset + last.size - first.offset
-        return (visibleHeight.toFloat() / visibleItems.size).coerceAtLeast(1f)
-    }
 }
 
 internal fun LazyListLayoutInfo.scrollMetrics(

@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
 import com.github.gavr123456789.katana.FileSystemProvider
+import com.github.gavr123456789.katana.models.NavigationTreeDuplicatePlacement
 import com.github.gavr123456789.katana.models.ColumnData
 import com.github.gavr123456789.katana.models.FileSystemItem
 import com.github.gavr123456789.katana.models.FileKeyboardCommand
@@ -139,7 +140,7 @@ fun VirtualSelectionPanel(
                 isTreeRoot = true,
                 onTreeColumnCenter = { _, _ -> },
                 onTreeDragChanged = { _, _, _ -> },
-                onCopyColumn = {},
+                onCopyColumn = { _ -> },
                 onOpenTerminal = {},
                 onOpenNativeTerminal = {},
                 onCloseColumn = onClose,

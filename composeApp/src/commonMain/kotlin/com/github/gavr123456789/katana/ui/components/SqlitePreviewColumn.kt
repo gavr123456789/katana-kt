@@ -17,15 +17,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -317,8 +313,8 @@ fun SqlitePreviewColumn(
                     detail = openError
                 )
                 selectedObject == null && schema != null && entries.isEmpty() -> CenterMessage(title = "No tables found")
-                selectedObject == null -> CenterMessage { CircularProgressIndicator() }
-                summaryState.loading && summary == null -> CenterMessage { CircularProgressIndicator() }
+                selectedObject == null -> CenterProgress()
+                summaryState.loading && summary == null -> CenterProgress()
                 summaryState.error != null -> CenterMessage(
                     title = "Unable to read schema",
                     detail = summaryState.error
@@ -332,44 +328,25 @@ fun SqlitePreviewColumn(
                     RelationBar(summary) { target -> relationTarget = target }
                     // keep input height close to normal file rows
                     val inputHeight = dimensions.headerButtonSize + dimensions.rowVerticalPadding * 2
-                    OutlinedTextField(
+                    PreviewSearchField(
                         value = filterText,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(inputHeight)
-                            .onFocusChanged { isFilterInputFocused = it.isFocused },
                         onValueChange = {
                             filterText = it
                             pageOffset = 0
                             relationTarget = null
                         },
-                        singleLine = true,
+                        onClear = {
+                            filterText = ""
+                            pageOffset = 0
+                            relationTarget = null
+                        },
+                        placeholder = "contains text, e.g. ada",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(inputHeight)
+                            .onFocusChanged { isFilterInputFocused = it.isFocused },
                         textStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = dimensions.contentTextSize),
-                        leadingIcon = {
-                            Icon(
-                                Icons.Filled.Search,
-                                contentDescription = null,
-                                modifier = Modifier.size(dimensions.iconSize)
-                            )
-                        },
-                        trailingIcon = {
-                            if (filterText.isNotEmpty()) {
-                                IconButton(
-                                    onClick = {
-                                        filterText = ""
-                                        pageOffset = 0
-                                        relationTarget = null
-                                    }
-                                ) {
-                                    Icon(
-                                        Icons.Filled.Close,
-                                        contentDescription = "Clear filter",
-                                        modifier = Modifier.size(dimensions.iconSize)
-                                    )
-                                }
-                            }
-                        },
-                        placeholder = { Text("contains text, e.g. ada") },
+                        iconSize = dimensions.iconSize
                     )
                     Text(
                         text = "plain text, case insensitive, any column",

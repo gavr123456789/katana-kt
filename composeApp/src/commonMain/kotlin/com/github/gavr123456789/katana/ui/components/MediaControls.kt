@@ -37,6 +37,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.github.gavr123456789.katana.ui.UiDimensions
 import io.github.yuroyami.kiteplayer.StreamThumbnail
 import kotlinx.coroutines.delay
 import kotlin.math.min
@@ -50,6 +51,7 @@ internal fun MediaControls(
     durationMs: Long,
     isPlaying: Boolean,
     enabled: Boolean,
+    dimensions: UiDimensions,
     modifier: Modifier = Modifier,
     onTogglePlayback: () -> Unit,
     onSeekFraction: (Float) -> Unit,
@@ -117,22 +119,18 @@ internal fun MediaControls(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clickable {
-                        onTogglePlayback()
-                        onToggleFinished()
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = if (isPlaying) "Pause" else "Play",
-                    modifier = Modifier.size(26.dp),
-                    tint = MaterialTheme.colorScheme.onSurface
-                )
-            }
+            PreviewHeaderIconButton(
+                tooltip = if (isPlaying) "Pause" else "Play",
+                icon = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                contentDescription = if (isPlaying) "Pause" else "Play",
+                dimensions = dimensions,
+                iconSize = 26.dp,
+                buttonSize = 32.dp,
+                onClick = {
+                    onTogglePlayback()
+                    onToggleFinished()
+                }
+            )
             Text(
                 text = formatMediaTime(positionMs),
                 style = MaterialTheme.typography.labelSmall,

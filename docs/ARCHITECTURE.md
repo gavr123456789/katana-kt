@@ -68,13 +68,19 @@ The following components exist to reduce repetition and should be reused before 
 
 ### Preview scaffolding
 
+- `PreviewColumnShell`: shared focused preview surface wrapper.
 - `PreviewHeaderSurface`: shared colored surface and click/drag header row.
 - `PreviewNavigationButtons`: previous/next preview buttons.
+- `PreviewHeaderIconButton`: one tooltip + header icon button.
+- `PreviewHeaderTextButton`: one tooltip + header text button.
+- `PreviewNavHeaderSurface`: header surface with previous/next navigation built in.
 - `PreviewExpandButton`: expand/collapse preview button.
 - `KeyboardFilePreviewColumn`: shared keyboard focus and close/delete handling for preview columns.
 - `KeyboardListScroll`: keep a focused lazy item visible during keyboard navigation.
 - `Tooltip`: shared tooltip wrapper.
 - `CenterMessage`: shared centered loading/error/message view.
+- `CenterProgress`: shared centered loading state.
+- `PreviewSearchField`: shared search/filter text field with clear action.
 - `mapColumnAfterPathChanges`: one-column remapping after move/rename/restore operations.
 - `savedColumnsFromFinderState`: turn live columns into serializable saved columns.
 - `SqliteTableData`: shared SQLite table grid, relation pickers, hints, and cell editing.

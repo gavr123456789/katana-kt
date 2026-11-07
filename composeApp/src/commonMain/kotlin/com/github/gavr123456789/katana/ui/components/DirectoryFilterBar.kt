@@ -8,13 +8,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,26 +38,18 @@ internal fun DirectoryFilterBar(
             shrinkTowards = Alignment.Top
         ) + fadeOut(animationSpec = tween(140))
     ) {
-        OutlinedTextField(
+        PreviewSearchField(
             value = query,
             onValueChange = { value ->
                 onQueryChange(value.filter { !it.isSurrogate() && it.isLetter() })
             },
+            onClear = onClear,
+            placeholder = "Filter this folder",
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = dimensions.rowHorizontalPadding, vertical = 6.dp)
                 .focusRequester(focusRequester)
-                .onFocusChanged { onFocusChanged(it.isFocused) },
-            placeholder = { Text("Filter this folder") },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            trailingIcon = if (query.isNotEmpty()) {
-                {
-                    IconButton(onClick = onClear) {
-                        Icon(Icons.Filled.Clear, contentDescription = "Clear filter")
-                    }
-                }
-            } else null,
-            singleLine = true
+                .onFocusChanged { onFocusChanged(it.isFocused) }
         )
     }
 }

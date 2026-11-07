@@ -1,6 +1,5 @@
 package com.github.gavr123456789.katana.ui.components
 
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -23,7 +22,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -38,7 +36,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.key.Key
@@ -188,15 +185,10 @@ fun Fb2ReaderColumn(
         }
     }
 
-    Surface(
-        modifier = Modifier
-            .fillMaxSize()
-            .focusRequester(focusRequester)
-            .onPreviewKeyEvent(onPreviewKeyEvent)
-            .focusable(),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
-        shape = shape
+    PreviewColumnShell(
+        shape = shape,
+        focusRequester = focusRequester,
+        onPreviewKeyEvent = onPreviewKeyEvent
     ) {
         Column {
             Fb2ReaderHeader(
@@ -307,7 +299,7 @@ fun Fb2ReaderColumn(
                         }
                     }
                 }
-                loadState.isLoading -> CenterMessage { CircularProgressIndicator() }
+                loadState.isLoading -> CenterProgress()
                 loadState.error != null -> CenterMessage(detail = loadState.error)
             }
         }

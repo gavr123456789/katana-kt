@@ -4,7 +4,6 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -20,7 +19,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -175,52 +173,30 @@ fun ImagePreviewColumn(
         animationSpec = tween(300)
     )
 
-    Surface(
-        modifier = Modifier
-            .fillMaxSize()
-            .focusRequester(focusRequester)
-            .onPreviewKeyEvent(onPreviewKeyEvent)
-            .focusable(),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
-        shape = shape
+    PreviewColumnShell(
+        shape = shape,
+        focusRequester = focusRequester,
+        onPreviewKeyEvent = onPreviewKeyEvent
     ) {
         Column {
             // Column header with file name
-            PreviewHeaderSurface(
+            PreviewNavHeaderSurface(
                 path = imagePath,
                 treeIndex = treeIndex,
                 onTreeDragChanged = onTreeDragChanged,
                 isTargetSelected = isTargetSelected,
                 dimensions = dimensions,
                 focusRequester = focusRequester,
+                canNavigatePrevious = canNavigatePrevious,
+                canNavigateNext = canNavigateNext,
+                onNavigatePrevious = onNavigatePrevious,
+                onNavigateNext = onNavigateNext,
                 onHeaderClick = onHeaderClick,
                 onHeaderRightClick = onHeaderRightClick,
-                title = {
-                    Text(
-                        text = fileName,
-                        modifier = Modifier.padding(
-                            horizontal = dimensions.rowHorizontalPadding,
-                            vertical = dimensions.rowVerticalPadding
-                        ),
-                        style = MaterialTheme.typography.titleSmall.copy(fontSize = dimensions.headerTextSize),
-                        maxLines = 1
-                    )
-                }
-            ) {
-PreviewNavigationButtons(
-                        canNavigatePrevious = canNavigatePrevious,
-                        canNavigateNext = canNavigateNext,
-                        onNavigatePrevious = onNavigatePrevious,
-                        onNavigateNext = onNavigateNext,
-                        dimensions = dimensions
-                    )
-                    PreviewExpandButton(
-                            isExpanded = isExpanded,
-                            onExpandClick = onExpandClick,
-                            dimensions = dimensions
-                        )
-            }
+                titleText = fileName,
+                isExpanded = isExpanded,
+                onExpandClick = onExpandClick
+            ) {}
 
 
             HorizontalDivider()

@@ -58,6 +58,7 @@ import com.github.gavr123456789.katana.isMacOS
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.github.gavr123456789.katana.models.NavigationTreeDuplicatePlacement
 import com.github.gavr123456789.katana.models.navigationTreeIndexForKey
 import com.github.gavr123456789.katana.models.FileKeyboardCommand
 import com.github.gavr123456789.katana.models.fileKeyboardCommand
@@ -147,7 +148,7 @@ fun DirectoryColumn(
     isTreeRoot: Boolean,
     onTreeColumnCenter: (Int, Float) -> Unit,
     onTreeDragChanged: (Int, Float, Boolean) -> Unit,
-    onCopyColumn: () -> Unit,
+    onCopyColumn: (NavigationTreeDuplicatePlacement) -> Unit,
     onOpenTerminal: () -> Unit,
     onOpenNativeTerminal: () -> Unit,
     onCloseColumn: () -> Unit,
@@ -323,6 +324,21 @@ fun DirectoryColumn(
         onDispose {
             onScrollControllerChange(null)
         }
+    }
+
+    // keep the thumb visible briefly while the wheel scrolls
+    LaunchedEffect(isMouseInsideColumn, lastWheelScrollAtMs) {
+        if (!isMouseInsideColumn) {
+            isWheelScrolling = false
+            lastWheelScrollAtMs = 0L
+            return@LaunchedEffect
+        }
+        if (lastWheelScrollAtMs == 0L) return@LaunchedEffect
+        isWheelScrolling = true
+        while (isMouseInsideColumn && getCurrentTimeMillis() - lastWheelScrollAtMs < 500) {
+            delay(32)
+        }
+        isWheelScrolling = false
     }
 
     val currentOnScrollProgressChange by rememberUpdatedState(onScrollProgressChange)
@@ -612,45 +628,43 @@ fun DirectoryColumn(
         }
     }
 
-    Surface(
-        modifier = Modifier
-            .fillMaxSize()
-            .onGloballyPositioned { coordinates ->
-                if (isTreeRoot) onTreeColumnCenter(treeIndex, coordinates.boundsInWindow().center.x)
+    val shellModifier = Modifier
+        .onGloballyPositioned { coordinates ->
+            if (isTreeRoot) onTreeColumnCenter(treeIndex, coordinates.boundsInWindow().center.x)
+        }
+        .onFocusChanged { focusState ->
+            hasKeyboardFocus = focusState.isFocused || focusState.hasFocus
+            if (focusState.isFocused) isKeyboardNavigationActive = true
+            if (hasKeyboardFocus) {
+                onKeyboardFocusGained()
+                onKeyboardFocusedItemChanged(focusedItem().takeIf { isKeyboardNavigationActive })
             }
-            .onFocusChanged { focusState ->
-                hasKeyboardFocus = focusState.isFocused || focusState.hasFocus
-                if (focusState.isFocused) isKeyboardNavigationActive = true
-                if (hasKeyboardFocus) {
-                    onKeyboardFocusGained()
-                    onKeyboardFocusedItemChanged(focusedItem().takeIf { isKeyboardNavigationActive })
-                }
-                if (!focusState.isFocused) shortcutKeysDown = emptySet()
-            }
-            .focusRequester(focusRequester)
-            .onPreviewKeyEvent(handleKeyboardEvent)
-            .focusable()
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        when (event.type) {
-                            PointerEventType.Enter -> isMouseInsideColumn = true
-                            PointerEventType.Exit -> {
-                                isMouseInsideColumn = false
-                                lastWheelScrollAtMs = 0L
-                            }
-                            PointerEventType.Scroll -> {
-                                val scrollDelta = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
-                                if (scrollDelta != 0f) lastWheelScrollAtMs = getCurrentTimeMillis()
-                            }
+            if (!focusState.isFocused) shortcutKeysDown = emptySet()
+        }
+        .focusRequester(focusRequester)
+        .pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    when (event.type) {
+                        PointerEventType.Enter -> isMouseInsideColumn = true
+                        PointerEventType.Exit -> {
+                            isMouseInsideColumn = false
+                            lastWheelScrollAtMs = 0L
+                        }
+                        PointerEventType.Scroll -> {
+                            val scrollDelta = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
+                            if (scrollDelta != 0f) lastWheelScrollAtMs = getCurrentTimeMillis()
                         }
                     }
                 }
-            },
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
-        shape = shape
+            }
+        }
+
+    PreviewColumnShell(
+        shape = shape,
+        modifier = shellModifier,
+        onPreviewKeyEvent = handleKeyboardEvent
     ) {
         Column {
             // Column header with path

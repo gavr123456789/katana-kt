@@ -1,6 +1,7 @@
 package com.github.gavr123456789.katana.ui.components
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.Composable
@@ -26,9 +27,9 @@ internal fun MediaSliderCanvas(
     onDragFinished: (() -> Unit)? = null,
     onHoverFraction: ((Float?) -> Unit)? = null
 ) {
-    val resolvedActiveColor = activeColor ?: androidx.compose.material3.MaterialTheme.colorScheme.primary
+    val resolvedActiveColor = activeColor ?: MaterialTheme.colorScheme.primary
     val resolvedInactiveColor = inactiveColor
-        ?: androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+        ?: MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
     Canvas(
         modifier = modifier
             .pointerInput(enabled) {
@@ -66,6 +67,7 @@ internal fun MediaSliderCanvas(
                 detectTapGestures { offset ->
                     if (enabled && size.width > 0) {
                         onValueChange((offset.x / size.width).coerceIn(0f, 1f))
+                        onDragFinished?.invoke()
                     }
                 }
             }

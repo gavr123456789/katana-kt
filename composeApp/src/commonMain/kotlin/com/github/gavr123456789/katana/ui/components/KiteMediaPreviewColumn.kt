@@ -1,7 +1,6 @@
 package com.github.gavr123456789.katana.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -33,10 +32,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -46,12 +43,10 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.layout.ContentScale
@@ -60,7 +55,6 @@ import io.github.yuroyami.kiteplayer.SubtitleSource
 import io.github.yuroyami.kiteplayer.TrackId
 import io.github.yuroyami.kiteplayer.TrackKind
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 import com.github.gavr123456789.katana.FileSystemProvider
 import com.github.gavr123456789.katana.data.MediaProgress
 import com.github.gavr123456789.katana.models.PreviewColumnKeyboardCommand
@@ -74,9 +68,7 @@ import io.github.yuroyami.kiteplayer.compose.rememberKitePlayer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.async
-import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
 
 @Composable
 fun KiteMediaPreviewColumn(
@@ -319,15 +311,10 @@ fun KiteMediaPreviewColumn(
     }
 
     val hasVideo = snapshot.videoSize != null
-    Surface(
-        modifier = Modifier
-            .fillMaxSize()
-            .focusRequester(focusRequester)
-            .onPreviewKeyEvent(onPreviewKeyEvent)
-            .focusable(),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
-        shape = shape
+    PreviewColumnShell(
+        shape = shape,
+        focusRequester = focusRequester,
+        onPreviewKeyEvent = onPreviewKeyEvent
     ) {
         Column {
             MediaPreviewHeader(
@@ -376,6 +363,7 @@ fun KiteMediaPreviewColumn(
                             durationMs = snapshot.duration?.inWholeMilliseconds ?: 0L,
                             isPlaying = snapshot.status == PlaybackStatus.Playing,
                             enabled = snapshot.seekable && snapshot.duration != null,
+                            dimensions = dimensions,
                             showHoverPreview = true,
                             requestPreview = requestPreview,
                             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
@@ -440,6 +428,7 @@ fun KiteMediaPreviewColumn(
                             durationMs = snapshot.duration?.inWholeMilliseconds ?: 0L,
                             isPlaying = snapshot.status == PlaybackStatus.Playing,
                             enabled = snapshot.seekable && snapshot.duration != null,
+                            dimensions = dimensions,
                             showHoverPreview = false,
                             requestPreview = null,
                             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),

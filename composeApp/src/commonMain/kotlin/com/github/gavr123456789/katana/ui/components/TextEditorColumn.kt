@@ -150,13 +150,10 @@ fun TextEditorColumn(
         }
     }
 
-    Surface(
-        modifier = Modifier
-            .fillMaxSize()
-            .onPreviewKeyEvent(onPreviewKeyEvent),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
-        shape = shape
+    PreviewColumnShell(
+        shape = shape,
+        onPreviewKeyEvent = onPreviewKeyEvent,
+        focusable = false
     ) {
         Column {
             // Header with filename and controls

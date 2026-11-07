@@ -1,6 +1,7 @@
 package com.github.gavr123456789.katana.data
 
 import com.github.gavr123456789.katana.FileSystemProvider
+import com.github.gavr123456789.katana.ui.ThemeDefinition
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -34,7 +35,8 @@ class SettingsManager(
                 loaded.copy(
                     favoritePaths = normalizeFavoritePaths(loaded.favoritePaths),
                     collapsedDirectoryGroups = normalizeCollapsedDirectoryGroups(loaded.collapsedDirectoryGroups),
-                    directorySortPreferences = normalizeDirectorySortPreferences(loaded.directorySortPreferences)
+                    directorySortPreferences = normalizeDirectorySortPreferences(loaded.directorySortPreferences),
+                    themes = normalizeThemes(loaded.themes)
                 )
             }
         } catch (e: Exception) {
@@ -51,12 +53,18 @@ class SettingsManager(
             val content = json.encodeToString(settings.copy(
                 favoritePaths = normalizeFavoritePaths(settings.favoritePaths),
                 collapsedDirectoryGroups = normalizeCollapsedDirectoryGroups(settings.collapsedDirectoryGroups),
-                directorySortPreferences = normalizeDirectorySortPreferences(settings.directorySortPreferences)
+                directorySortPreferences = normalizeDirectorySortPreferences(settings.directorySortPreferences),
+                themes = normalizeThemes(settings.themes)
             ))
             fileSystemProvider.writeText(settingsPath, content)
         } catch (e: Exception) {
             e.printStackTrace()
             false
         }
+    }
+
+    private fun normalizeThemes(themes: List<ThemeDefinition>): List<ThemeDefinition> {
+        if (themes.isNotEmpty()) return themes
+        return ThemeDefinition.defaults()
     }
 }
