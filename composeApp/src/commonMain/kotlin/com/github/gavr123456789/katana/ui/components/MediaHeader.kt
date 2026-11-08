@@ -74,7 +74,7 @@ internal fun MediaPreviewHeader(
                         label = "${speed}x",
                         tooltip = "Playback speed",
                         dimensions = dimensions,
-                        textStyle = MaterialTheme.typography.labelSmall,
+                        textStyle = MaterialTheme.typography.titleSmall,
                         onSecondaryClick = {
                             val nextIndex = (currentSpeedIndex - 1 + mediaSpeedSteps.size) % mediaSpeedSteps.size
                             onSpeedChange(mediaSpeedSteps[nextIndex])

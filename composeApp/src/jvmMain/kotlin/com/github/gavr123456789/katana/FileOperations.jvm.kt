@@ -771,7 +771,7 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
             return
         }
         if (!Files.isDirectory(source, LinkOption.NOFOLLOW_LINKS)) {
-            Files.copy(source, destination, StandardCopyOption.COPY_ATTRIBUTES)
+            copyFileWithMetadataFallback(source, destination)
             return
         }
         Files.walkFileTree(source, object : SimpleFileVisitor<Path>() {
@@ -786,11 +786,23 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
                 if (Files.isSymbolicLink(file)) {
                     Files.createSymbolicLink(target, Files.readSymbolicLink(file))
                 } else {
-                    Files.copy(file, target, StandardCopyOption.COPY_ATTRIBUTES)
+                    copyFileWithMetadataFallback(file, target)
                 }
                 return FileVisitResult.CONTINUE
             }
         })
+    }
+
+    // some disks reject extra metadata like extended attributes
+    // so copy again with file content only and keep the operation alive
+    private fun copyFileWithMetadataFallback(source: Path, destination: Path) {
+        try {
+            Files.copy(source, destination, StandardCopyOption.COPY_ATTRIBUTES)
+            return
+        } catch (error: IOException) {
+            runCatching { Files.deleteIfExists(destination) }
+        }
+        Files.copy(source, destination)
     }
 
     private fun deletePermanently(path: Path) {

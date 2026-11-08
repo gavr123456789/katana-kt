@@ -8,6 +8,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -27,6 +29,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.isTertiaryPressed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
@@ -220,6 +224,8 @@ fun ColumnFinder(
         mutableStateOf(restoredIndex?.let { expandedPreviewIdentityForColumn(state, it) })
     }
     val expandedColumnIndex = expandedPreviewColumnIndex(state, expandedPreviewIdentity) ?: -1
+    // saved tree columns for middle click collapse and restore
+    var columnCollapseSnapshots by remember { mutableStateOf<Map<String, NavigationTreeState>>(emptyMap()) }
     var favoritesCollapsedByPreviewExpansion by remember { mutableStateOf(false) }
 
     // Target column selection state (for copying/moving).
@@ -575,6 +581,13 @@ fun ColumnFinder(
 
     val openDirectoryRoot: (String) -> Unit = { path ->
         openDirectory(path, false)
+    }
+
+    val toggleColumnCollapse: (NavigationColumnIdentity) -> Unit = { identity ->
+        toggleColumnCollapseTransition(state, identity, columnCollapseSnapshots)?.let { transition ->
+            columnCollapseSnapshots = transition.snapshots
+            requestFinderState(transition.state)
+        }
     }
 
     // opens a command line folder as one more tree on first launch
@@ -1860,8 +1873,8 @@ fun ColumnFinder(
                             isStructuredPreview -> keyboardStructuredPreviewTarget?.sourceColumnIdentity
                             else -> stableColumnIdentity
                         }
-                        // key by directory path so stable and preview columns never collide
-                        val scrollIndicatorPath = (column as? ColumnType.Directory)?.data?.path
+                        // key by column position so duplicate folders never share a strip
+                        val scrollIndicatorKey = "col_$columnIndex"
                         // edge strips live inside each column so rounded edges stay intact
                         val canShowColumnResizeStrip = resizeHandleIdentity != null &&
                             !isExpandedColumn
@@ -1925,6 +1938,25 @@ fun ColumnFinder(
                                 .width(animatedWidth)
                                 .fillMaxHeight()
                                 .padding(vertical = columnPadding)
+                                .then(
+                                    if (stableColumnIdentity == null) {
+                                        Modifier
+                                    } else {
+                                        Modifier.pointerInput(stableColumnIdentity) {
+                                            awaitEachGesture {
+                                                awaitFirstDown(requireUnconsumed = false)
+                                                if (!currentEvent.buttons.isTertiaryPressed) {
+                                                    return@awaitEachGesture
+                                                }
+                                                while (true) {
+                                                    val event = awaitPointerEvent()
+                                                    if (event.changes.all { !it.pressed }) break
+                                                }
+                                                toggleColumnCollapse(stableColumnIdentity)
+                                            }
+                                        }
+                                    }
+                                )
 
                             Box(modifier = columnModifier) {
                                 if (isFilePreview) {
@@ -2493,20 +2525,20 @@ fun ColumnFinder(
                                                 }
                                             },
                                             onScrollProgressChange = { progress ->
-                                                scrollIndicatorPath?.let { path ->
+                                                scrollIndicatorKey.let { key ->
                                                     directoryScrollProgress = if (progress == null) {
-                                                        directoryScrollProgress - path
+                                                        directoryScrollProgress - key
                                                     } else {
-                                                        directoryScrollProgress + (path to progress)
+                                                        directoryScrollProgress + (key to progress)
                                                     }
                                                 }
                                             },
                                             onScrollControllerChange = { controller ->
-                                                scrollIndicatorPath?.let { path ->
+                                                scrollIndicatorKey.let { key ->
                                                     directoryScrollControllers = if (controller == null) {
-                                                        directoryScrollControllers - path
+                                                        directoryScrollControllers - key
                                                     } else {
-                                                        directoryScrollControllers + (path to controller)
+                                                        directoryScrollControllers + (key to controller)
                                                     }
                                                 }
                                             },
@@ -2944,8 +2976,8 @@ fun ColumnFinder(
                                                     .fillMaxHeight()
                                                     .width(columnResizeHandleWidth)
                                                     .clip(columnShape),
-                                                scrollIndicator = scrollIndicatorPath?.let(directoryScrollProgress::get),
-                                                onScrollToFraction = scrollIndicatorPath?.let(directoryScrollControllers::get) ?: {},
+                                                scrollIndicator = scrollIndicatorKey.let(directoryScrollProgress::get),
+                                                onScrollToFraction = scrollIndicatorKey.let(directoryScrollControllers::get) ?: {},
                                                 onDragStart = { resizingColumnIdentity = identity },
                                                 onDragEnd = {
                                                     if (resizingColumnIdentity == identity) resizingColumnIdentity = null

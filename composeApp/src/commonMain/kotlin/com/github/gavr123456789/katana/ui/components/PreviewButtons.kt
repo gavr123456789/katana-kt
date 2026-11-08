@@ -1,21 +1,22 @@
 package com.github.gavr123456789.katana.ui.components
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.LocalMinimumInteractiveComponentEnforcement
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
@@ -66,7 +67,6 @@ internal fun PreviewExpandButton(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PreviewHeaderIconButton(
     tooltip: String,
@@ -81,40 +81,38 @@ internal fun PreviewHeaderIconButton(
     onClick: () -> Unit
 ) {
     WithTooltip(tooltip) {
-        // compact buttons keep touch area equal to visual size
-        CompositionLocalProvider(LocalMinimumInteractiveComponentEnforcement provides false) {
-            IconButton(
-                onClick = onClick,
-                enabled = enabled,
-                modifier = Modifier
-                    .size(buttonSize ?: dimensions.headerButtonSize)
-                    .then(
-                        if (onSecondaryClick == null) Modifier
-                        else Modifier.pointerInput(onSecondaryClick) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
-                                        event.changes.forEach { it.consume() }
-                                        onSecondaryClick.invoke()
-                                    }
+        // simple box keeps hit area equal to visual size
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(buttonSize ?: dimensions.headerButtonSize)
+                .clip(CircleShape)
+                .then(
+                    if (onSecondaryClick == null) Modifier
+                    else Modifier.pointerInput(onSecondaryClick) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+                                    event.changes.forEach { it.consume() }
+                                    onSecondaryClick.invoke()
                                 }
                             }
                         }
-                    )
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = contentDescription,
-                    modifier = Modifier.size(iconSize ?: dimensions.headerIconSize),
-                    tint = tint ?: LocalContentColor.current
+                    }
                 )
-            }
+                .clickable(enabled = enabled, onClick = onClick)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                modifier = Modifier.size(iconSize ?: dimensions.headerIconSize),
+                tint = tint ?: LocalContentColor.current
+            )
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PreviewHeaderTextButton(
     label: String,
@@ -126,36 +124,36 @@ internal fun PreviewHeaderTextButton(
     onClick: () -> Unit
 ) {
     WithTooltip(tooltip) {
-        // compact buttons keep touch area equal to visual size
-        CompositionLocalProvider(LocalMinimumInteractiveComponentEnforcement provides false) {
-            IconButton(
-                onClick = onClick,
-                modifier = Modifier
-                    .size(dimensions.headerButtonSize)
-                    .then(
-                        if (onSecondaryClick == null) Modifier
-                        else Modifier.pointerInput(onSecondaryClick) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
-                                        event.changes.forEach { it.consume() }
-                                        onSecondaryClick.invoke()
-                                    }
+        // simple box keeps hit area equal to visual size
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(dimensions.headerButtonSize)
+                .clip(CircleShape)
+                .then(
+                    if (onSecondaryClick == null) Modifier
+                    else Modifier.pointerInput(onSecondaryClick) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+                                    event.changes.forEach { it.consume() }
+                                    onSecondaryClick.invoke()
                                 }
                             }
                         }
-                    )
-            ) {
-                Text(
-                    text = label,
-                    style = textStyle.copy(
-                        fontSize = dimensions.headerTextSize,
-                        color = if (active) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    }
                 )
-            }
+                .clickable(onClick = onClick)
+        ) {
+            Text(
+                text = label,
+                style = textStyle.copy(
+                    fontSize = dimensions.headerTextSize,
+                    color = if (active) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            )
         }
     }
 }
