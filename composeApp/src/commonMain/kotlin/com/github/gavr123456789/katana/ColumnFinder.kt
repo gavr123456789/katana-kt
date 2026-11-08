@@ -8,8 +8,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -29,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -1943,16 +1942,20 @@ fun ColumnFinder(
                                         Modifier
                                     } else {
                                         Modifier.pointerInput(stableColumnIdentity) {
-                                            awaitEachGesture {
-                                                awaitFirstDown(requireUnconsumed = false)
-                                                if (!currentEvent.buttons.isTertiaryPressed) {
-                                                    return@awaitEachGesture
-                                                }
+                                            awaitPointerEventScope {
                                                 while (true) {
                                                     val event = awaitPointerEvent()
-                                                    if (event.changes.all { !it.pressed }) break
+                                                    if (event.type == PointerEventType.Press &&
+                                                        event.buttons.isTertiaryPressed
+                                                    ) {
+                                                        var tertiaryDown = true
+                                                        while (tertiaryDown) {
+                                                            val next = awaitPointerEvent()
+                                                            tertiaryDown = next.buttons.isTertiaryPressed
+                                                        }
+                                                        toggleColumnCollapse(stableColumnIdentity)
+                                                    }
                                                 }
-                                                toggleColumnCollapse(stableColumnIdentity)
                                             }
                                         }
                                     }

@@ -6,6 +6,7 @@ import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.nio.file.SimpleFileVisitor
@@ -672,10 +673,11 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
                 try {
                     deletePermanently(source)
                 } catch (error: Exception) {
+                    // source stays so remove the published copy to avoid duplicates
+                    val cleanupWarnings = cleanupTemporaryPath(destination)
                     return TransferOutcome(
-                        destination = destination,
                         error = error.message ?: "Could not remove source after publishing: $source",
-                        warnings = warnings
+                        warnings = warnings + cleanupWarnings
                     )
                 }
             }
@@ -785,10 +787,16 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
                 val target = destination.resolve(source.relativize(file))
                 if (Files.isSymbolicLink(file)) {
                     Files.createSymbolicLink(target, Files.readSymbolicLink(file))
-                } else {
+                } else if (!isAppleDoubleName(file)) {
                     copyFileWithMetadataFallback(file, target)
                 }
                 return FileVisitResult.CONTINUE
+            }
+
+            override fun visitFileFailed(file: Path, error: IOException): FileVisitResult {
+                // fake sidecar entries can fail even a plain stat
+                if (error is NoSuchFileException || isAppleDoubleName(file)) return FileVisitResult.SKIP_SUBTREE
+                return super.visitFileFailed(file, error)
             }
         })
     }
@@ -805,6 +813,12 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
         Files.copy(source, destination)
     }
 
+    // macos sidecar files with extra metadata
+    // some disks fake them and their entries vanish on their own
+    private fun isAppleDoubleName(path: Path): Boolean {
+        return path.fileName.toString().startsWith("._")
+    }
+
     private fun deletePermanently(path: Path) {
         if (!exists(path)) return
         if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
@@ -813,8 +827,19 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
         }
         Files.walkFileTree(path, object : SimpleFileVisitor<Path>() {
             override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-                Files.delete(file)
+                try {
+                    Files.delete(file)
+                } catch (error: IOException) {
+                    // entry already gone or a fake sidecar that cannot be touched
+                    if (error !is NoSuchFileException && !isAppleDoubleName(file)) throw error
+                }
                 return FileVisitResult.CONTINUE
+            }
+
+            override fun visitFileFailed(file: Path, error: IOException): FileVisitResult {
+                // fake sidecar entries can fail even a plain stat
+                if (error is NoSuchFileException || isAppleDoubleName(file)) return FileVisitResult.SKIP_SUBTREE
+                return super.visitFileFailed(file, error)
             }
 
             override fun postVisitDirectory(dir: Path, exc: IOException?): FileVisitResult {
@@ -835,16 +860,29 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
             result[""] = "file:${Files.size(path)}"
             return result
         }
-        Files.walk(path).use { paths ->
-            paths.forEach { entry ->
-                val relative = path.relativize(entry).toString()
-                result[relative] = when {
-                    Files.isSymbolicLink(entry) -> "link:${Files.readSymbolicLink(entry)}"
-                    Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS) -> "directory"
-                    else -> "file:${Files.size(entry)}"
-                }
+        Files.walkFileTree(path, object : SimpleFileVisitor<Path>() {
+            override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+                if (dir != path && isAppleDoubleName(dir)) return FileVisitResult.SKIP_SUBTREE
+                if (dir != path) result[path.relativize(dir).toString()] = "directory"
+                return FileVisitResult.CONTINUE
             }
-        }
+
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                if (isAppleDoubleName(file)) return FileVisitResult.CONTINUE
+                val relative = path.relativize(file).toString()
+                result[relative] = when {
+                    Files.isSymbolicLink(file) -> "link:${Files.readSymbolicLink(file)}"
+                    else -> "file:${attrs.size()}"
+                }
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun visitFileFailed(file: Path, error: IOException): FileVisitResult {
+                // fake sidecar entries can fail even a plain stat
+                if (error is NoSuchFileException || isAppleDoubleName(file)) return FileVisitResult.CONTINUE
+                throw error
+            }
+        })
         return result
     }
 

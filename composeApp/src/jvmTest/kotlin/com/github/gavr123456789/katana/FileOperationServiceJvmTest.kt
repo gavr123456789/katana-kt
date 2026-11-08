@@ -258,6 +258,51 @@ class FileOperationServiceJvmTest {
         assertNoTemporaryArtifacts(directory)
     }
 
+    @Test
+    fun copyIgnoresAppleDoubleSidecarsAndStillVerifies() {
+        val sourceDirectory = Files.createDirectory(root.resolve("source"))
+        val destinationDirectory = Files.createDirectory(root.resolve("destination"))
+        Files.writeString(sourceDirectory.resolve("note.txt"), "body")
+        // exfat disks show fake sidecar entries for files with metadata
+        Files.writeString(sourceDirectory.resolve("._note.txt"), "fake")
+
+        val plan = service.plan(
+            FileOperation.COPY,
+            listOf(sourceDirectory.toString()),
+            destinationDirectory.toString(),
+            ConflictPolicy.REPLACE
+        )
+
+        val result = service.execute(plan)
+        assertEquals(1, result.successful)
+        assertEquals(0, result.failed)
+        val copied = destinationDirectory.resolve("source")
+        assertEquals("body", Files.readString(copied.resolve("note.txt")))
+        assertFalse(Files.exists(copied.resolve("._note.txt")))
+        assertNoTemporaryArtifacts(sourceDirectory, destinationDirectory)
+    }
+
+    @Test
+    fun trashMoveSucceedsWhenSourceHasAppleDoubleSidecars() {
+        val sourceDirectory = Files.createDirectory(root.resolve("source"))
+        val destinationDirectory = Files.createDirectory(root.resolve("destination"))
+        Files.writeString(sourceDirectory.resolve("note.txt"), "body")
+        Files.writeString(sourceDirectory.resolve("._note.txt"), "fake")
+
+        val plan = service.plan(
+            FileOperation.MOVE,
+            listOf(sourceDirectory.toString()),
+            destinationDirectory.toString(),
+            ConflictPolicy.REPLACE
+        )
+
+        val result = service.execute(plan)
+        assertEquals(1, result.successful)
+        assertEquals(0, result.failed)
+        assertFalse(Files.exists(sourceDirectory))
+        assertTrue(Files.exists(destinationDirectory.resolve("source").resolve("note.txt")))
+    }
+
     private fun assertNoTemporaryArtifacts(vararg directories: Path) {
         directories.forEach { directory ->
             Files.walk(directory).use { paths ->
