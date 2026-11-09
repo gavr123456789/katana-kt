@@ -1756,7 +1756,7 @@ fun ColumnFinder(
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .horizontalScroll(scrollState)
+                            .horizontalScroll(scrollState, enabled = false)
                             .padding(containerPadding)
                     ) {
                     val displayColumns = finderColumnPresentations(

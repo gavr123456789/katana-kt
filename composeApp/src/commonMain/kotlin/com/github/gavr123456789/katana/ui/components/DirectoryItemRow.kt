@@ -20,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isPrimaryPressed
@@ -93,14 +94,41 @@ fun FileItemRow(
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     var lastTapTime = 0L
+                    var pressPosition: Offset? = null
                     while (true) {
                         val event = awaitPointerEvent()
-                        if (event.type == PointerEventType.Press) {
-                            val pressed = event.buttons
-                            if (pressed.isSecondaryPressed) {
-                                onFocus()
-                                onRightClick()
-                            } else if (pressed.isPrimaryPressed) {
+                        when (event.type) {
+                            PointerEventType.Press -> {
+                                val pressed = event.buttons
+                                if (pressed.isSecondaryPressed) {
+                                    onFocus()
+                                    onRightClick()
+                                    pressPosition = null
+                                } else {
+                                    pressPosition = event.changes.firstOrNull()?.position
+                                }
+                            }
+                            PointerEventType.Move -> {
+                                if (event.changes.any { it.isConsumed }) {
+                                    pressPosition = null
+                                    continue
+                                }
+                                val start = pressPosition ?: continue
+                                val position = event.changes.firstOrNull()?.position ?: continue
+                                if ((position - start).getDistance() > viewConfiguration.touchSlop) {
+                                    // drag belongs to list or column scrolling
+                                    pressPosition = null
+                                }
+                            }
+                            PointerEventType.Release -> {
+                                if (event.changes.any { it.isConsumed }) {
+                                    pressPosition = null
+                                    continue
+                                }
+                                val start = pressPosition ?: continue
+                                val position = event.changes.firstOrNull()?.position ?: continue
+                                pressPosition = null
+                                if ((position - start).getDistance() > viewConfiguration.touchSlop) continue
                                 val now = getCurrentTimeMillis()
                                 val isDoubleClick = now - lastTapTime < 300L
                                 lastTapTime = if (isDoubleClick) 0L else now
@@ -115,6 +143,7 @@ fun FileItemRow(
                                     )
                                 }
                             }
+                            PointerEventType.Exit -> pressPosition = null
                         }
                     }
                 }

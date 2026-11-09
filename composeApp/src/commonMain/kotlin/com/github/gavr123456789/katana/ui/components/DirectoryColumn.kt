@@ -10,6 +10,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -157,6 +159,8 @@ fun DirectoryColumn(
     collapsedGroupTitles: Set<String>,
     onCollapsedGroupTitlesChange: (Set<String>) -> Unit,
     onScrollHorizontally: (Float) -> Unit,
+    onDragHorizontally: (Float) -> Unit = {},
+    horizontalScrollOffset: () -> Int = { 0 },
     onScrollProgressChange: (ColumnScrollIndicator?) -> Unit = {},
     onScrollControllerChange: (((Float) -> Unit)?) -> Unit = {},
     onRequestDirectoryAccess: (() -> Unit)? = null,
@@ -722,13 +726,49 @@ fun DirectoryColumn(
                             while (true) {
                                 val event = awaitPointerEvent()
                                 if (event.type == PointerEventType.Scroll) {
-                                    val scrollDelta = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
-                                    if (scrollDelta != 0f) {
+                                    val change = event.changes.firstOrNull()
+                                    if (change?.scrollDelta?.y != 0f) {
                                         lastWheelScrollAtMs = getCurrentTimeMillis()
+                                    }
+                                    change?.scrollDelta?.x?.let { deltaX ->
+                                        if (deltaX != 0f) onDragHorizontally(deltaX)
                                     }
 
                                     // vertical wheel stays in this column only
                                 }
+                            }
+                        }
+                    }
+                    .pointerInput(onDragHorizontally) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val downX = down.position.x - horizontalScrollOffset()
+                            val downY = down.position.y
+                            var lastX = downX
+                            var isHorizontalDrag = false
+
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (change.isConsumed) break
+
+                                val currentX = change.position.x - horizontalScrollOffset()
+                                val deltaX = currentX - lastX
+                                lastX = currentX
+                                val totalX = currentX - downX
+                                val totalY = change.position.y - downY
+                                if (!isHorizontalDrag &&
+                                    kotlin.math.abs(totalX) > viewConfiguration.touchSlop &&
+                                    kotlin.math.abs(totalX) > kotlin.math.abs(totalY)
+                                ) {
+                                    isHorizontalDrag = true
+                                }
+
+                                if (isHorizontalDrag) {
+                                    event.changes.forEach { it.consume() }
+                                    onDragHorizontally(deltaX)
+                                }
+                                if (!change.pressed) break
                             }
                         }
                     }
