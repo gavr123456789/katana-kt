@@ -37,6 +37,7 @@ import com.github.gavr123456789.katana.ui.UiDimensions
 import com.github.gavr123456789.katana.models.PreviewColumnKeyboardCommand
 import com.github.gavr123456789.katana.models.previewColumnKeyboardCommand
 import com.github.gavr123456789.katana.utils.FileTypeRegistry
+import com.github.gavr123456789.katana.utils.toggleMarkdownTaskMarker
 
 data class TextEditorDraft(
     val text: String,
@@ -220,7 +221,15 @@ fun TextEditorColumn(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(16.dp),
-                        textStyle = MaterialTheme.typography.bodyMedium
+                        textStyle = MaterialTheme.typography.bodyMedium,
+                        onToggleTask = { lineIndex ->
+                            val newText = toggleMarkdownTaskMarker(textFieldValue.text, lineIndex)
+                            if (newText != null) {
+                                textFieldValue = TextFieldValue(newText)
+                                isDirty = true
+                                onDraftChange(path, newText, true)
+                            }
+                        }
                     )
                 }
             } else {

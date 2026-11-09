@@ -727,21 +727,7 @@ fun DirectoryColumn(
                                         lastWheelScrollAtMs = getCurrentTimeMillis()
                                     }
 
-                                    // Определяем, можно ли скроллить LazyColumn в текущем направлении
-                                    val canScrollUp = listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
-                                    val canScrollDown = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.let { lastItem ->
-                                        lastItem.index < listState.layoutInfo.totalItemsCount - 1 ||
-                                        lastItem.offset + lastItem.size > listState.layoutInfo.viewportEndOffset
-                                    } ?: false
-                                    val scrollingUp = scrollDelta > 0
-                                    val scrollingDown = scrollDelta < 0
-
-                                    // Если LazyColumn не может скроллиться в нужном направлении,
-                                    // передаём событие скролла для горизонтальной прокрутки колонок
-                                    if ((scrollingUp && !canScrollUp) || (scrollingDown && !canScrollDown)) {
-                                        onScrollHorizontally(scrollDelta)
-                                        event.changes.forEach { it.consume() }
-                                    }
+                                    // vertical wheel stays in this column only
                                 }
                             }
                         }

@@ -114,6 +114,10 @@ kotlin {
             implementation(libs.snakeyaml.engine.kmp)
             implementation(libs.ksoup)
 
+            // markdown file preview
+            implementation(libs.markdown.renderer)
+            implementation(libs.markdown.renderer.m3)
+
             implementation(libs.material.icons.extended)
 
             // audio and video previews

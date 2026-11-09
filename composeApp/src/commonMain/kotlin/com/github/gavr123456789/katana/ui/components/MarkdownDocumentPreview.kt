@@ -1,299 +1,248 @@
 package com.github.gavr123456789.katana.ui.components
 
-import androidx.compose.foundation.border
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.InlineTextContent
-import androidx.compose.foundation.text.appendInlineContent
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.Placeholder
-import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import coil3.request.crossfade
-import com.github.gavr123456789.katana.utils.MarkdownBlock
-import com.github.gavr123456789.katana.utils.MarkdownInlinePart
-import com.github.gavr123456789.katana.utils.MarkdownListItem
-import com.github.gavr123456789.katana.utils.parseMarkdownDocument
-import com.github.gavr123456789.katana.utils.parseMarkdownInlineParts
-import com.github.gavr123456789.katana.utils.renderMarkdownInline
-import com.github.gavr123456789.katana.utils.renderMarkdownInlineLink
+import com.github.gavr123456789.katana.utils.markdownTaskLineIndex
+import com.mikepenz.markdown.compose.components.MarkdownComponentModel
+import com.mikepenz.markdown.compose.components.markdownComponents
+import com.mikepenz.markdown.m3.Markdown
+import com.mikepenz.markdown.m3.markdownColor
+import com.mikepenz.markdown.m3.markdownTypography
+import com.mikepenz.markdown.model.markdownAnnotator
+import com.mikepenz.markdown.model.rememberMarkdownState
+import org.intellij.markdown.IElementType
+import org.intellij.markdown.MarkdownElementTypes
+import org.intellij.markdown.ast.ASTNode
+import org.intellij.markdown.ast.getTextInNode
+import org.intellij.markdown.flavours.gfm.GFMTokenTypes
 
 @Composable
 fun MarkdownDocumentPreview(
     source: String,
     documentPath: String,
     modifier: Modifier = Modifier,
-    textStyle: TextStyle = MaterialTheme.typography.bodyMedium
+    textStyle: TextStyle = MaterialTheme.typography.bodyMedium,
+    onToggleTask: ((lineIndex: Int) -> Unit)? = null
 ) {
-    val blocks = remember(source) { parseMarkdownDocument(source) }
+    val markdownState = rememberMarkdownState(source, retainState = true)
+    val referenceLinks = remember(source) { buildMarkdownReferenceLinks(source) }
     val imageContext = LocalPlatformContext.current
 
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        blocks.forEach { block ->
-            when (block) {
-                is MarkdownBlock.Heading -> {
-                    val size = (24 - (block.level - 1) * 2).sp
-                    MarkdownInlineText(
-                        value = block.text,
-                        documentPath = documentPath,
-                        modifier = Modifier.fillMaxWidth(),
-                        style = textStyle.copy(fontSize = size, fontWeight = FontWeight.Bold)
-                    )
-                }
-                is MarkdownBlock.Paragraph -> MarkdownInlineText(
-                    value = block.text,
-                    documentPath = documentPath,
-                    modifier = Modifier.fillMaxWidth(),
-                    style = textStyle
+    Markdown(
+        markdownState = markdownState,
+        colors = markdownColor(text = MaterialTheme.colorScheme.onSurface),
+        typography = markdownTypography(
+            h1 = MaterialTheme.typography.headlineLarge,
+            h2 = MaterialTheme.typography.headlineMedium,
+            h3 = MaterialTheme.typography.headlineSmall,
+            h4 = MaterialTheme.typography.titleLarge,
+            h5 = MaterialTheme.typography.titleMedium,
+            h6 = MaterialTheme.typography.titleSmall,
+            text = textStyle,
+            code = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+            inlineCode = textStyle.copy(fontFamily = FontFamily.Monospace),
+            quote = textStyle.copy(fontStyle = FontStyle.Italic),
+            paragraph = textStyle,
+            ordered = textStyle,
+            bullet = textStyle,
+            list = textStyle,
+            textLink = TextLinkStyles(
+                style = SpanStyle(
+                    color = MaterialTheme.colorScheme.primary,
+                    textDecoration = TextDecoration.Underline
                 )
-                is MarkdownBlock.Code -> Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(6.dp)
-                ) {
-                    Text(
-                        text = block.text,
-                        modifier = Modifier.padding(8.dp),
-                        style = textStyle.copy(fontFamily = FontFamily.Monospace)
-                    )
-                }
-                is MarkdownBlock.Quote -> Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        Modifier
-                            .width(3.dp)
-                            .heightIn(min = 24.dp)
-                            .background(MaterialTheme.colorScheme.tertiary)
-                    )
-                    MarkdownInlineText(
-                        value = block.text,
-                        documentPath = documentPath,
-                        modifier = Modifier.weight(1f),
-                        style = textStyle.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    )
-                }
-                MarkdownBlock.HorizontalRule -> HorizontalDivider()
-                is MarkdownBlock.Image -> {
-                    val sourcePath = resolveLocalMarkdownImage(documentPath, block.source)
-                    if (sourcePath != null) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(imageContext)
-                                .data(sourcePath)
-                                .crossfade(true)
-                                .build(),
-                            contentDescription = block.alt,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 320.dp)
-                        )
-                    } else if (block.source.startsWith("https://", ignoreCase = true) ||
-                        block.source.startsWith("http://", ignoreCase = true)
-                    ) {
-                        val label = block.alt.ifBlank { "Open image" }
-                        Text(
-                            text = renderMarkdownInlineLink(label, block.source),
-                            modifier = Modifier.fillMaxWidth(),
-                            style = textStyle
-                        )
+            ),
+            table = textStyle
+        ),
+        modifier = modifier.fillMaxWidth(),
+        annotator = markdownAnnotator { content, node ->
+            val destination = markdownLinkDestination(node, content, referenceLinks)
+            if (destination != null && !isHttpMarkdownUrl(destination)) {
+                append(markdownLinkLabel(node, content))
+                true
+            } else {
+                false
+            }
+        },
+        components = markdownComponents(
+            image = { model ->
+                MarkdownPreviewImage(
+                    model = model,
+                    documentPath = documentPath,
+                    imageContext = imageContext,
+                    referenceLinks = referenceLinks
+                )
+            },
+            inlineImage = { model ->
+                MarkdownPreviewImage(
+                    model = model,
+                    documentPath = documentPath,
+                    imageContext = imageContext,
+                    referenceLinks = referenceLinks,
+                    inline = true
+                )
+            },
+            checkbox = { model ->
+                val markerOffset = model.node.startOffset
+                val markerText = model.content
+                    .substring(markerOffset, (markerOffset + 3).coerceAtMost(model.content.length))
+                val checked = markerText == "[x]" || markerText == "[X]"
+                val lineIndex = markdownTaskLineIndex(model.content, markerOffset)
+                Checkbox(
+                    checked = checked,
+                    onCheckedChange = if (onToggleTask != null && lineIndex >= 0) {
+                        { _ -> onToggleTask(lineIndex) }
                     } else {
-                        Text(
-                            text = block.alt.ifBlank { "Image unavailable: " + block.source },
-                            style = textStyle.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        )
+                        null
+                    },
+                    enabled = onToggleTask != null && lineIndex >= 0,
+                    modifier = Modifier.semantics {
+                        role = Role.Checkbox
+                        stateDescription = if (checked) "Checked" else "Unchecked"
                     }
-                }
-                is MarkdownBlock.Table -> MarkdownTable(
-                    headers = block.headers,
-                    rows = block.rows,
-                    documentPath = documentPath,
-                    style = textStyle
-                )
-                is MarkdownBlock.ListBlock -> MarkdownList(
-                    items = block.items,
-                    depth = 0,
-                    documentPath = documentPath,
-                    style = textStyle
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun MarkdownList(
-    items: List<MarkdownListItem>,
-    depth: Int,
-    documentPath: String,
-    style: TextStyle
-) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        items.forEach { item ->
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(start = (depth * 14).dp),
-                verticalAlignment = Alignment.Top
-            ) {
-                Text(
-                    text = item.marker,
-                    modifier = Modifier.width(28.dp),
-                    style = style
-                )
-                MarkdownInlineText(
-                    value = item.text,
-                    documentPath = documentPath,
-                    modifier = Modifier.weight(1f),
-                    style = style
-                )
-            }
-            item.nestedLists.forEach { nested ->
-                MarkdownList(
-                    items = nested.items,
-                    depth = depth + 1,
-                    documentPath = documentPath,
-                    style = style
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun MarkdownTable(
-    headers: List<String>,
-    rows: List<List<String>>,
-    documentPath: String,
-    style: TextStyle
-) {
-    val borderColor = MaterialTheme.colorScheme.outlineVariant
-    Column(Modifier.fillMaxWidth()) {
-        (listOf(headers) + rows).forEachIndexed { rowIndex, cells ->
-            Row(Modifier.fillMaxWidth()) {
-                headers.indices.forEach { cellIndex ->
-                    val cellText = cells.getOrElse(cellIndex) { "" }
-                    val isHeader = rowIndex == 0
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .border(1.dp, borderColor)
-                            .background(
-                                if (isHeader) MaterialTheme.colorScheme.surfaceVariant
-                                else Color.Transparent
-                            )
-                            .padding(6.dp)
-                    ) {
-                        MarkdownInlineText(
-                            value = cellText,
-                            documentPath = documentPath,
-                            modifier = Modifier.fillMaxWidth(),
-                            style = if (isHeader) style.copy(fontWeight = FontWeight.Bold) else style
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MarkdownInlineText(
-    value: String,
-    documentPath: String,
-    modifier: Modifier,
-    style: TextStyle
-) {
-    val imageContext = LocalPlatformContext.current
-    val parts = remember(value) { parseMarkdownInlineParts(value) }
-    val inlineContent = mutableMapOf<String, InlineTextContent>()
-    val annotated = buildAnnotatedString {
-        parts.forEachIndexed { index, part ->
-            when (part) {
-                is MarkdownInlinePart.Text -> append(renderMarkdownInline(part.value))
-                is MarkdownInlinePart.ImageReference -> {
-                    val remote = isRemoteMarkdownUrl(part.source)
-                    val imagePath = if (remote) null else resolveLocalMarkdownImage(documentPath, part.source)
-                    when {
-                        remote -> append(
-                            renderMarkdownInlineLink(
-                                label = part.alt.ifBlank { part.source },
-                                url = part.source
-                            )
-                        )
-                        imagePath != null -> {
-                            val key = "markdown-inline-image-$index"
-                            appendInlineContent(key, part.alt.ifBlank { "[image]" })
-                            inlineContent[key] = InlineTextContent(
-                                placeholder = Placeholder(
-                                    width = 120.sp,
-                                    height = 80.sp,
-                                    placeholderVerticalAlign = PlaceholderVerticalAlign.Center
-                                )
-                            ) {
-                                AsyncImage(
-                                    model = ImageRequest.Builder(imageContext)
-                                        .data(imagePath)
-                                        .crossfade(true)
-                                        .build(),
-                                    contentDescription = part.alt,
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                        }
-                        else -> withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) {
-                            append(part.alt.ifBlank { "Image unavailable: ${part.source}" })
-                        }
-                    }
-                }
-            }
-        }
-    }
-    Text(
-        text = annotated,
-        modifier = modifier,
-        style = style,
-        inlineContent = inlineContent
+        )
     )
 }
 
-private fun isRemoteMarkdownUrl(source: String): Boolean =
+@Composable
+private fun MarkdownPreviewImage(
+    model: MarkdownComponentModel,
+    documentPath: String,
+    imageContext: coil3.PlatformContext,
+    referenceLinks: Map<String, String>,
+    inline: Boolean = false
+) {
+    val destination = findAstChild(model.node, MarkdownElementTypes.LINK_DESTINATION)
+        ?.getTextInNode(model.content)?.toString()?.trim()
+        ?: referenceDestination(model.node, model.content, referenceLinks)
+        ?: model.content.takeIf { inline }?.trim().takeIf { it?.isNotEmpty() == true }
+    val alt = findAstChild(model.node, MarkdownElementTypes.LINK_TEXT)
+        ?.getTextInNode(model.content)?.toString()?.trim('[', ']')?.trim()
+
+    val imagePath = when {
+        destination == null -> null
+        isHttpMarkdownUrl(destination) -> destination
+        destination.startsWith("file://", ignoreCase = true) -> destination
+        else -> resolveLocalMarkdownImage(documentPath, destination)
+    }
+
+    if (imagePath != null) {
+        AsyncImage(
+            model = ImageRequest.Builder(imageContext)
+                .data(imagePath)
+                .crossfade(true)
+                .build(),
+            contentDescription = alt,
+            contentScale = ContentScale.Fit,
+            alignment = Alignment.TopStart,
+            modifier = if (inline) {
+                Modifier.fillMaxSize()
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp)
+            }
+        )
+    } else {
+        Box(Modifier.fillMaxWidth()) {
+            Text(
+                text = alt ?: "Image unavailable: ${destination ?: model.content}",
+                style = model.typography.text,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.align(Alignment.CenterStart)
+            )
+        }
+    }
+}
+
+private fun markdownLinkDestination(
+    node: ASTNode,
+    content: String,
+    referenceLinks: Map<String, String>
+): String? = when (node.type) {
+    MarkdownElementTypes.INLINE_LINK ->
+        findAstChild(node, MarkdownElementTypes.LINK_DESTINATION)
+            ?.getTextInNode(content)?.toString()?.trim()
+    MarkdownElementTypes.AUTOLINK, GFMTokenTypes.GFM_AUTOLINK ->
+        node.getTextInNode(content).toString().trim('<', '>')
+    MarkdownElementTypes.SHORT_REFERENCE_LINK,
+    MarkdownElementTypes.FULL_REFERENCE_LINK -> referenceDestination(node, content, referenceLinks)
+    else -> null
+}
+
+private fun referenceDestination(
+    node: ASTNode,
+    content: String,
+    referenceLinks: Map<String, String>
+): String? {
+    val label = findAstChild(node, MarkdownElementTypes.LINK_LABEL)
+        ?.getTextInNode(content)?.toString()?.trim('[', ']')?.trim()
+    return label?.let { referenceLinks[it]?.takeIf(String::isNotEmpty) }
+}
+
+// collects link definitions from the markdown source
+private fun buildMarkdownReferenceLinks(source: String): Map<String, String> {
+    val links = mutableMapOf<String, String>()
+    source.lineSequence().forEach { line ->
+        referenceLinkPattern.find(line)?.let { match ->
+            links[match.groupValues[1].trim()] = match.groupValues[2].trim()
+        }
+    }
+    return links
+}
+
+private val referenceLinkPattern = Regex("^\\s{0,3}\\[([^\\]]+)]:\\s*(\\S+)(?:\\s.*)?$")
+
+private fun markdownLinkLabel(node: ASTNode, content: String): String {
+    val text = findAstChild(node, MarkdownElementTypes.LINK_TEXT)
+        ?: findAstChild(node, MarkdownElementTypes.LINK_LABEL)
+        ?: node
+    return text.getTextInNode(content).toString().trim('[', ']', '<', '>').trim()
+}
+
+private fun findAstChild(node: ASTNode, type: IElementType): ASTNode? {
+    node.children.forEach { child ->
+        if (child.type == type) return child
+        findAstChild(child, type)?.let { return it }
+    }
+    return null
+}
+
+private fun isHttpMarkdownUrl(source: String): Boolean =
     source.startsWith("https://", ignoreCase = true) ||
         source.startsWith("http://", ignoreCase = true)
 
 private fun resolveLocalMarkdownImage(documentPath: String, source: String): String? {
     val imageSource = source.trim()
     if (imageSource.isEmpty()) return null
-    if (imageSource.startsWith("http://", ignoreCase = true) ||
-        imageSource.startsWith("https://", ignoreCase = true)
-    ) return null
-    if (imageSource.startsWith("file://", ignoreCase = true)) return imageSource
+    if (isHttpMarkdownUrl(imageSource)) return null
     if (imageSource.startsWith('/')) return imageSource
     if (
         imageSource.length > 2 &&

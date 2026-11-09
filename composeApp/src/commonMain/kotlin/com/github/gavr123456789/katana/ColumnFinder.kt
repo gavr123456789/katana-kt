@@ -1593,12 +1593,35 @@ fun ColumnFinder(
                 val expansionScrollAllowance =
                     (expandedWidth - basePreviewWidth).coerceAtLeast(48.dp)
 
+                var previousColumnCount by remember { mutableIntStateOf(columns.size) }
+
+                // scroll to the right when new columns appear beyond the viewport
                 LaunchedEffect(columns.size, expandedColumnIndex, requestedPreviewCloseScrollIdentity) {
+                    val hasNewColumns = columns.size > previousColumnCount
+                    previousColumnCount = columns.size
                     val focusColumn = requestedPreviewCloseScrollColumnIndex
                     when {
                         focusColumn in columns.indices -> {
                             scrollState.animateScrollTo(columnScrollOffset(focusColumn))
                             requestedPreviewCloseScrollIdentity = null
+                        }
+                        hasNewColumns -> {
+                            val targetIndex = columns.lastIndex
+                            val rangeStart = with(density) {
+                                containerPadding.roundToPx() + columnStartOffset(targetIndex)
+                            }
+                            val rangeEnd = rangeStart + with(density) {
+                                columnWidth(targetIndex).roundToPx() + 32.dp.roundToPx()
+                            }
+                            val targetOffset = minimalScrollOffsetToRevealRange(
+                                currentScrollOffset = scrollState.value,
+                                viewportWidth = with(density) { maxWidth.roundToPx() },
+                                rangeStart = rangeStart,
+                                rangeEnd = rangeEnd
+                            ).coerceIn(0, scrollState.maxValue)
+                            if (targetOffset != scrollState.value) {
+                                scrollState.animateScrollTo(targetOffset)
+                            }
                         }
                         expandedColumnIndex in columns.indices ->
                             scrollState.animateScrollTo(expandedColumnScrollOffset(expandedColumnIndex))
