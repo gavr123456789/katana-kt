@@ -12,7 +12,6 @@ import java.nio.file.Paths
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.BasicFileAttributes
-import java.time.Instant
 import java.util.UUID
 import java.util.zip.ZipFile
 import java.util.zip.ZipEntry
@@ -23,9 +22,17 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
     actual val supportsArchiveExtraction: Boolean get() = true
     actual val supportsArchiveCreation: Boolean get() = true
 
+    // macos uses system trash by default tests can pass private folder
+    private val usesSystemTrash = trashDirectory == null && isMacos()
     private val trashRoot: Path = normalize(
-        trashDirectory ?: Paths.get(System.getProperty("user.home"), ".katana", "trash").toString()
+        trashDirectory ?: if (usesSystemTrash) {
+            Paths.get(System.getProperty("user.home"), ".Trash").toString()
+        } else {
+            Paths.get(System.getProperty("user.home"), ".katana", "trash").toString()
+        }
     )
+    private val metadataRoot: Path =
+        if (usesSystemTrash) Paths.get(System.getProperty("user.home"), ".katana", "trash") else trashRoot
 
     actual fun plan(
         operation: FileOperation,
@@ -533,25 +540,35 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
     }
 
     actual fun listTrash(): TrashListing {
-        if (!Files.exists(trashRoot)) return TrashListing()
+        val roots = mutableListOf(trashRoot)
+        if (usesSystemTrash && metadataRoot != trashRoot) roots.add(metadataRoot)
+        val visibleRoots = roots.filter { Files.exists(it) }
+        if (visibleRoots.isEmpty()) return TrashListing()
         return try {
-            val items = Files.list(trashRoot).use { paths ->
-                paths.map { path ->
-                        val metadata = originSidecar(path)
-                        if (!Files.isRegularFile(metadata)) return@map null
+            val items = visibleRoots.asSequence()
+                .flatMap { root ->
+                    Files.list(root).use { paths -> paths.toList().asSequence() }
+                }
+                .distinct()
+                .mapNotNull { path ->
+                    val metadata = originSidecar(path)
+                    if (!Files.isRegularFile(metadata)) {
+                        null
+                    } else {
                         val originalPath = Files.readString(metadata).trim()
-                        if (originalPath.isEmpty()) return@map null
-                        TrashedItem(
-                            trashedPath = path.toString(),
-                            originalPath = originalPath,
-                            deletedAtMillis = Files.getLastModifiedTime(path).toMillis()
-                        )
+                        if (originalPath.isEmpty()) {
+                            null
+                        } else {
+                            TrashedItem(
+                                trashedPath = path.toString(),
+                                originalPath = originalPath,
+                                deletedAtMillis = Files.getLastModifiedTime(path).toMillis()
+                            )
+                        }
                     }
-                    .filter { it != null }
-                    .map { it!! }
-                    .sorted(Comparator.comparingLong<TrashedItem> { it.deletedAtMillis }.reversed())
-                    .toList()
-            }
+                }
+                .sortedWith(Comparator.comparingLong<TrashedItem> { it.deletedAtMillis }.reversed())
+                .toList()
             TrashListing(items = items)
         } catch (error: Exception) {
             TrashListing(error = error.message ?: "Could not read app trash")
@@ -616,11 +633,18 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
     private fun moveToTrash(source: Path): TransferOutcome {
         return try {
             Files.createDirectories(trashRoot)
+            Files.createDirectories(metadataRoot)
             val safeName = source.fileName.toString().replace("/", "_").replace("\\", "_")
             val destination = trashRoot.resolve(
-                "${Instant.now().toEpochMilli()}-${UUID.randomUUID()}--$safeName"
+                nextAvailableCopyName(safeName) { candidate ->
+                    exists(trashRoot.resolve(candidate)) ||
+                        Files.exists(originSidecar(trashRoot.resolve(candidate)))
+                }
             )
             val outcome = transfer(source, destination, move = true, replaceExisting = false)
+            if (outcome.error != null && usesSystemTrash) {
+                return moveToFinderTrash(source)
+            }
             if (outcome.error != null) return outcome
             try {
                 Files.writeString(originSidecar(destination), source.toString())
@@ -638,6 +662,37 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
             TransferOutcome(destination = destination, warnings = outcome.warnings)
         } catch (error: Exception) {
             TransferOutcome(error = error.message ?: "Could not move $source to trash")
+        }
+    }
+
+    private fun moveToFinderTrash(source: Path): TransferOutcome {
+        return try {
+            Files.createDirectories(metadataRoot)
+            val escaped = source.toString().replace("\\", "\\\\").replace("\"", "\\\"")
+            val script = """
+                tell application "Finder"
+                    set movedItem to delete POSIX file "$escaped"
+                    get POSIX path of (movedItem as alias)
+                end tell
+            """.trimIndent()
+            val process = ProcessBuilder("/usr/bin/osascript", "-e", script)
+                .redirectErrorStream(true)
+                .start()
+            val output = String(process.inputStream.readAllBytes()).trim()
+            val finished = process.waitFor()
+            val destination = output.takeIf { finished == 0 && it.startsWith("/") }
+                ?.let(::normalize)
+                ?.takeIf { exists(it) }
+                ?: return TransferOutcome(error = output.ifEmpty { "Could not move $source to Finder trash" })
+
+            try {
+                Files.writeString(originSidecar(destination), source.toString())
+            } catch (error: Exception) {
+                return TransferOutcome(error = "Could not record trash metadata for $source")
+            }
+            TransferOutcome(destination = destination)
+        } catch (error: Exception) {
+            TransferOutcome(error = error.message ?: "Could not move $source to Finder trash")
         }
     }
 
@@ -945,8 +1000,15 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
         return null
     }
 
-    private fun originSidecar(trashedPath: Path): Path =
-        trashedPath.resolveSibling("${trashedPath.fileName}.katana-origin")
+    private fun originSidecar(trashedPath: Path): Path {
+        if (metadataRoot == trashRoot) {
+            return trashedPath.resolveSibling("${trashedPath.fileName}.katana-origin")
+        }
+        return metadataRoot.resolve("${trashedPath.fileName}.katana-origin")
+    }
+
+    private fun isMacos(): Boolean =
+        System.getProperty("os.name").lowercase().contains("mac")
 
     private fun normalize(path: String): Path = Paths.get(path).toAbsolutePath().normalize()
 
