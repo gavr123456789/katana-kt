@@ -6,7 +6,10 @@ internal data class MarkupTreeNode(
     val attributes: List<MarkupAttribute>,
     val text: String,
     val children: List<MarkupTreeNode>,
-    val isGroup: Boolean = false
+    val isGroup: Boolean = false,
+    val sourceRange: IntRange? = null,
+    val attributeRanges: Map<String, IntRange> = emptyMap(),
+    val textRange: IntRange? = null
 )
 
 /** one markup attribute in source order */
@@ -39,25 +42,53 @@ internal object MarkupTreeAdapter {
             node.tag.startsWith("@") || node.tag == "#text" -> emptyList()
             else -> {
                 val attributeItems = node.attributes.map { attribute ->
-                    scalarItem(
-                        location,
-                        labeler.scalarPrefixName(attribute.name) + markupScalarLabel(attribute.value),
-                        childPointer(location.pointer, "@${attribute.name}")
+                    val range = node.attributeRanges[attribute.name]
+                    StructuredTreeItem(
+                        name = labeler.scalarPrefixName(attribute.name) + markupScalarLabel(attribute.value),
+                        path = structuredTreePath(
+                            format = location.format,
+                            sourcePath = location.sourcePath,
+                            pointer = childPointer(location.pointer, "@${attribute.name}")
+                        ),
+                        isDirectory = false,
+                        size = attribute.value.length.toLong(),
+                        valueLabel = markupScalarLabel(attribute.value),
+                        copyText = "${attribute.name} = \"${attribute.value.replace("\"", "\\\"")}\"",
+                        sourceRange = range
                     )
                 }
                 val textItem = if (markupTextIsBlank(node.text)) {
                     emptyList()
                 } else {
-                    listOf(scalarItem(location, "#text", childPointer(location.pointer, "#text")))
+                    listOf(
+                        StructuredTreeItem(
+                            name = "#text",
+                            path = structuredTreePath(
+                                format = location.format,
+                                sourcePath = location.sourcePath,
+                                pointer = childPointer(location.pointer, "#text")
+                            ),
+                            isDirectory = false,
+                            size = node.text.length.toLong(),
+                            valueLabel = markupScalarLabel(node.text),
+                            copyText = node.text,
+                            sourceRange = node.textRange
+                        )
+                    )
                 }
                 val groupItems = node.children
                     .groupBy { it.tag }
                     .map { (tag, grouped) ->
                         StructuredTreeItem(
                             name = labeler.containerTitle(tag, grouped),
-                            path = structuredTreePath(location.format, location.sourcePath, childPointer(location.pointer, tag)),
+                            path = structuredTreePath(
+                                format = location.format,
+                                sourcePath = location.sourcePath,
+                                pointer = childPointer(location.pointer, tag)
+                            ),
                             isDirectory = true,
-                            size = grouped.sumOf { markupElementSize(it) }
+                            size = grouped.sumOf { markupElementSize(it) },
+                            sourceRange = markupGroupRange(grouped)
                         )
                     }
                 attributeItems + textItem + groupItems
@@ -67,6 +98,20 @@ internal object MarkupTreeAdapter {
 
     fun fallbackTitle(location: StructuredTreeLocation): String {
         return pointerSegment(location.pointer.substringAfterLast('/'))
+    }
+
+    fun rawText(
+        location: StructuredTreeLocation,
+        sourceText: String,
+        parse: (String) -> MarkupTreeNode
+    ): StructuredTreeSourceSnippet? {
+        val node = nodeAt(parse(sourceText), location.pointer)
+        val range = node.sourceRange ?: return null
+        return StructuredTreeSourceSnippet(
+            text = sourceText.substring(range),
+            start = range.first,
+            endInclusive = range.last
+        )
     }
 
     private fun elementItem(
@@ -79,20 +124,8 @@ internal object MarkupTreeAdapter {
             name = elementTitle(child, index, labeler),
             path = structuredTreePath(location.format, location.sourcePath, childPointer(location.pointer, index.toString())),
             isDirectory = true,
-            size = markupElementSize(child)
-        )
-    }
-
-    private fun scalarItem(
-        location: StructuredTreeLocation,
-        title: String,
-        pointer: String
-    ): StructuredTreeItem {
-        return StructuredTreeItem(
-            name = title,
-            path = structuredTreePath(location.format, location.sourcePath, pointer),
-            isDirectory = false,
-            size = title.length.toLong()
+            size = markupElementSize(child),
+            sourceRange = child.sourceRange
         )
     }
 
@@ -125,12 +158,23 @@ internal object MarkupTreeAdapter {
         pointer.takeIf { it.isNotEmpty() }?.split('/')?.forEach { rawSegment ->
             current = if (rawSegment == "#text") {
                 if (markupTextIsBlank(current.text)) error("missing markup text")
-                MarkupTreeNode("#text", emptyList(), current.text, emptyList())
+                current.copy(
+                    tag = "#text",
+                    attributes = emptyList(),
+                    children = emptyList(),
+                    sourceRange = current.textRange
+                )
             } else if (rawSegment.startsWith("@")) {
                 val name = pointerSegment(rawSegment.removePrefix("@"))
                 val attribute = current.attributes.firstOrNull { it.name == name }
                     ?: error("missing markup attribute $name")
-                MarkupTreeNode("@${attribute.name}", listOf(attribute), attribute.value, emptyList())
+                current.copy(
+                    tag = "@${attribute.name}",
+                    attributes = listOf(attribute),
+                    text = attribute.value,
+                    children = emptyList(),
+                    sourceRange = current.attributeRanges[name]
+                )
             } else {
                 val segment = pointerSegment(rawSegment)
                 if (groupTag != null) {
@@ -144,7 +188,14 @@ internal object MarkupTreeAdapter {
                     val elements = current.children.filter { pointerSegment(it.tag) == segment }
                     if (elements.isEmpty()) error("missing markup node $segment")
                     groupTag = segment
-                    MarkupTreeNode(segment, emptyList(), "", elements, isGroup = true)
+                    MarkupTreeNode(
+                        tag = segment,
+                        attributes = emptyList(),
+                        text = "",
+                        children = elements,
+                        isGroup = true,
+                        sourceRange = markupGroupRange(elements)
+                    )
                 }
             }
         }
@@ -175,4 +226,10 @@ internal object MarkupTreeAdapter {
 
     private fun pointerSegment(value: String): String =
         value.replace("~", "~0").replace("/", "~1")
+
+    private fun markupGroupRange(nodes: List<MarkupTreeNode>): IntRange? {
+        val ranges = nodes.mapNotNull { it.sourceRange }
+        if (ranges.isEmpty()) return null
+        return ranges.minOf { it.first }..ranges.maxOf { it.last }
+    }
 }

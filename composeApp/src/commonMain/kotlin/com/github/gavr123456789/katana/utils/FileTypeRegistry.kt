@@ -46,10 +46,13 @@ object FileTypeRegistry {
         "log", "kt", "kts", "java", "cpp", "c", "h", "swift", "gradle", "properties", "fb2"
     )
     private val imagePreviewExtensions = setOf(
-        "png", "jpg", "jpeg", "gif", "webp", "bmp", "tiff", "svg"
+        "png", "jpg", "jpeg", "gif", "webp", "bmp", "tiff", "svg", "ico"
     )
     private val audioPreviewExtensions = setOf("mp3", "wav", "ogg", "flac", "m4a", "aac", "opus")
     private val documentExtensions = setOf("txt", "md", "markdown", "doc", "docx", "odt", "rtf", "fb2")
+
+    fun isReaderDocument(path: String): Boolean =
+        extension(path) in setOf("fb2", "mobi", "kf8", "html", "htm", "txt")
 
     private val imageIconExtensions = imagePreviewExtensions
     private val audioIconExtensions = audioPreviewExtensions
@@ -183,7 +186,6 @@ object FileTypeRegistry {
 
     fun isText(path: String): Boolean = categoryForPath(path) == FileCategory.TEXT
 
-    fun isFb2(path: String): Boolean = extension(path) == "fb2"
 
     fun isMarkdown(path: String): Boolean = extension(path) in MARKDOWN_EXTENSIONS
 

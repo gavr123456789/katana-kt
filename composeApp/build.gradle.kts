@@ -127,10 +127,14 @@ kotlin {
             implementation(libs.coil.compose)
             implementation(libs.coil.svg)
 
+            // icon previews
+            implementation("com.twelvemonkeys.imageio:imageio-ico:3.0.2")
+
             // PDF preview
-            implementation("io.github.yuroyami:kitepdf-pdf:0.12.0")
-            implementation("io.github.yuroyami:kitepdf-epub:0.12.0")
-            implementation("io.github.yuroyami:kitepdf-compose-viewer:0.12.0")
+            implementation("io.github.yuroyami:kitepdf-pdf:0.14.0")
+            implementation("io.github.yuroyami:kitepdf-epub:0.14.0")
+            implementation("io.github.yuroyami:kitepdf-compose-viewer:0.14.0")
+            implementation("io.github.yuroyami:kitepdf-native-renderer:0.14.0")
 
         }
         commonTest.dependencies {
@@ -147,18 +151,6 @@ kotlin {
             // ghostty backed terminal
             implementation(libs.composetty)
         }
-    }
-}
-
-// force skiko to the version matching the compose plugin
-configurations.all {
-    resolutionStrategy {
-        force("org.jetbrains.skiko:skiko:0.144.6")
-        force("org.jetbrains.compose.ui:ui:1.12.1")
-        force("org.jetbrains.compose.ui:ui-desktop:1.12.1")
-        force("org.jetbrains.compose.ui:ui-graphics:1.12.1")
-        force("org.jetbrains.compose.ui:ui-text:1.12.1")
-        force("org.jetbrains.compose.foundation:foundation:1.12.1")
     }
 }
 
@@ -196,6 +188,7 @@ dependencies {
 compose.desktop {
     application {
         mainClass = "com.github.gavr123456789.katana.MainKt"
+        jvmArgs("-Dapple.awt.application.appearance=system")
 
         nativeDistributions {
             // include modules needed by the sqlite driver

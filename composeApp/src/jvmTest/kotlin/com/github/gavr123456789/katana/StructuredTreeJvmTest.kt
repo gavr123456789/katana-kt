@@ -9,6 +9,7 @@ import com.github.gavr123456789.katana.models.isStructuredTreeFile
 import com.github.gavr123456789.katana.models.navigationColumnIdentityForColumn
 import com.github.gavr123456789.katana.models.isStructuredTreePath
 import com.github.gavr123456789.katana.models.loadStructuredTreeColumn
+import com.github.gavr123456789.katana.models.loadStructuredTreeRawText
 import com.github.gavr123456789.katana.models.structuredPreviewTitle
 import com.github.gavr123456789.katana.models.structuredTreePath
 import com.github.gavr123456789.katana.models.structuredRootPath
@@ -92,8 +93,126 @@ class StructuredTreeJvmTest {
         val database = root.items.first { it.name == "database/" }
         val table = loadStructuredTreeColumn(database.path, provider::readText)
         assertEquals(listOf("url"), table.items.map { it.name })
+        assertEquals("localhost", table.items.single().valueLabel)
+        assertEquals("katana", root.items.first { it.name == "name" }.valueLabel)
+        assertEquals("1", root.items.first { it.name == "version" }.valueLabel)
+        assertEquals("name = \"katana\"", root.items.first { it.name == "name" }.copyText)
+        assertEquals("version = 1", root.items.first { it.name == "version" }.copyText)
+        assertEquals(
+            "[database]\nurl = \"localhost\"",
+            loadStructuredTreeRawText(database.path, provider::readText)!!.text
+        )
 
         assertEquals("first", structuredPreviewTitle(array.items.first().path, provider::readText))
+    }
+
+    @Test
+    fun showsTomlScalarValuesAndSourceSnippets() {
+        val file = Files.createTempFile("katana-toml-manifest", ".toml").toAbsolutePath().toString()
+        val provider = FileSystemProvider()
+        provider.writeText(
+            file,
+            """
+            packages = [
+              { name = "gleam_stdlib", version = "0.62.1" },
+              { name = "gleeunit", version = "1.6.1" },
+            ]
+            """.trimIndent()
+        )
+
+        val root = loadStructuredTreeColumn(structuredRootPath("toml", file), provider::readText)
+        val packages = root.items.first { it.name == "packages/" }
+        val packagesColumn = loadStructuredTreeColumn(packages.path, provider::readText)
+        val first = packagesColumn.items.first()
+        val firstColumn = loadStructuredTreeColumn(first.path, provider::readText)
+
+        assertEquals("0.62.1", firstColumn.items.first { it.name == "version" }.valueLabel)
+        assertEquals(
+            "version = \"0.62.1\"",
+            firstColumn.items.first { it.name == "version" }.copyText
+        )
+        assertEquals(
+            "{ name = \"gleeunit\", version = \"1.6.1\" }",
+            loadStructuredTreeRawText(packagesColumn.items.last().path, provider::readText)!!.text
+        )
+
+        val versionSnippet = loadStructuredTreeRawText(
+            firstColumn.items.first { it.name == "version" }.path,
+            provider::readText
+        )!!
+        assertEquals("version = \"0.62.1\"", versionSnippet.text)
+
+        val objectSnippet = loadStructuredTreeRawText(first.path, provider::readText)!!
+        val updatedSource = provider.readText(file).replaceRange(
+            objectSnippet.start..objectSnippet.endInclusive,
+            "{ name = \"gleam_stdlib\", version = \"0.63.0\" }"
+        )
+        provider.writeText(file, updatedSource)
+        val updatedPackages = loadStructuredTreeColumn(packages.path, provider::readText)
+        val updatedFirst = loadStructuredTreeColumn(updatedPackages.items.first().path, provider::readText)
+        assertEquals("0.63.0", updatedFirst.items.first { it.name == "version" }.valueLabel)
+    }
+
+    @Test
+    fun showsJsonValuesAndRawSnippets() {
+        val file = Files.createTempFile("katana-json-source", ".json").toAbsolutePath().toString()
+        val provider = FileSystemProvider()
+        provider.writeText(file, """{"name":"katana","version":1,"items":[{"id":1,"title":"first"}]}""")
+        val root = loadStructuredTreeColumn(structuredRootPath("json", file), provider::readText)
+        val name = root.items.first { it.name == "name" }
+        assertEquals("katana", name.valueLabel)
+        assertEquals("name = \"katana\"", name.copyText)
+        val version = root.items.first { it.name == "version" }
+        assertEquals("1", version.valueLabel)
+        assertEquals("version = 1", version.copyText)
+        assertEquals(
+            "[{\"id\":1,\"title\":\"first\"}]",
+            loadStructuredTreeRawText(root.items.first { it.name == "items/" }.path, provider::readText)!!.text
+        )
+    }
+
+    @Test
+    fun showsYamlValuesAndRawSnippets() {
+        val file = Files.createTempFile("katana-yaml-source", ".yaml").toAbsolutePath().toString()
+        val provider = FileSystemProvider()
+        provider.writeText(
+            file,
+            """
+            name: katana
+            version: 1
+            ports: [8000, 8001]
+            """.trimIndent()
+        )
+        val root = loadStructuredTreeColumn(structuredRootPath("yaml", file), provider::readText)
+        assertEquals("katana", root.items.first { it.name == "name" }.valueLabel)
+        assertEquals("name = katana", root.items.first { it.name == "name" }.copyText)
+        assertEquals("1", root.items.first { it.name == "version" }.valueLabel)
+        assertEquals(
+            "[8000, 8001]",
+            loadStructuredTreeRawText(root.items.first { it.name == "ports/" }.path, provider::readText)!!.text
+        )
+    }
+
+    @Test
+    fun showsXmlValuesAndRawSnippets() {
+        val file = Files.createTempFile("katana-xml-source", ".xml").toAbsolutePath().toString()
+        val provider = FileSystemProvider()
+        provider.writeText(file, "<library><book id=\"1\">Alpha</book></library>")
+        val root = loadStructuredTreeColumn(structuredRootPath("xml", file), provider::readText)
+        val libraryGroup = root.items.first()
+        val library = loadStructuredTreeColumn(libraryGroup.path, provider::readText).items.first { it.name == "library 1" }
+        val bookGroup = loadStructuredTreeColumn(library.path, provider::readText).items.first { it.name == "book/" }
+        val book = loadStructuredTreeColumn(bookGroup.path, provider::readText).items.first()
+        val bookColumn = loadStructuredTreeColumn(book.path, provider::readText)
+        assertEquals("1", bookColumn.items.first { it.name == "id 1" }.valueLabel)
+        assertEquals(
+            "id=\"1\"",
+            loadStructuredTreeRawText(bookColumn.items.first { it.name == "id 1" }.path, provider::readText)!!.text
+        )
+        assertEquals(
+            "<book id=\"1\">Alpha</book>",
+            loadStructuredTreeRawText(book.path, provider::readText)!!.text
+        )
     }
 
     @Test
@@ -219,6 +338,26 @@ class StructuredTreeJvmTest {
         val summary = loadStructuredTreeColumn(summaryGroup.items.first().path, provider::readText)
         assertTrue(summary.items.any { it.name == "#text" })
         assertEquals("1", structuredPreviewTitle(bookList.items.first().path, provider::readText))
+    }
+
+    @Test
+    fun showsHtmlRawSnippets() {
+        val file = Files.createTempFile("katana-html-source", ".html").toAbsolutePath().toString()
+        val provider = FileSystemProvider()
+        provider.writeText(file, "<div id=\"a\"><p>hi</p></div>")
+        val root = loadStructuredTreeColumn(structuredRootPath("html", file), provider::readText)
+        val htmlGroup = root.items.first()
+        val html = loadStructuredTreeColumn(htmlGroup.path, provider::readText).items.first()
+        val bodyGroup = loadStructuredTreeColumn(html.path, provider::readText).items.first { it.name == "body/" }
+        val body = loadStructuredTreeColumn(bodyGroup.path, provider::readText).items.first()
+        val divGroup = loadStructuredTreeColumn(body.path, provider::readText).items.first()
+        val div = loadStructuredTreeColumn(divGroup.path, provider::readText).items.first()
+        val pGroup = loadStructuredTreeColumn(div.path, provider::readText).items.first { it.name == "p/" }
+        val p = loadStructuredTreeColumn(pGroup.path, provider::readText).items.first()
+        assertEquals(
+            "<p>hi</p>",
+            loadStructuredTreeRawText(p.path, provider::readText)!!.text
+        )
     }
 
     @Test

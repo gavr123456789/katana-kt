@@ -27,6 +27,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
@@ -50,6 +51,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.input.pointer.*
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -140,6 +142,7 @@ fun DirectoryColumn(
     onItemClick: (Int, FileSystemItem, Boolean) -> Unit,
     onItemSelectionClick: (FileSystemItem, Boolean, Boolean) -> Unit,
     onItemRightClick: (FileSystemItem) -> Unit,
+    onItemMiddleClick: (FileSystemItem) -> Unit = {},
     onItemDoubleClick: (FileSystemItem) -> Unit,
     onActivateDirectory: () -> Unit,
     onSelectAllItems: (List<String>) -> Unit,
@@ -160,16 +163,18 @@ fun DirectoryColumn(
     onCollapsedGroupTitlesChange: (Set<String>) -> Unit,
     onScrollHorizontally: (Float) -> Unit,
     onDragHorizontally: (Float) -> Unit = {},
+    onDragReleased: (Float) -> Unit = {},
     horizontalScrollOffset: () -> Int = { 0 },
     onScrollProgressChange: (ColumnScrollIndicator?) -> Unit = {},
     onScrollControllerChange: (((Float) -> Unit)?) -> Unit = {},
     onRequestDirectoryAccess: (() -> Unit)? = null,
-    isLoading: Boolean = false
+    isLoading: Boolean = false,
+    isHeaderVisible: Boolean = true,
+    revealItemPath: String? = null,
+    onRevealItemConsumed: () -> Unit = {}
 ) {
     val listState = rememberLazyListState()
     var isMouseInsideColumn by remember(columnData.path) { mutableStateOf(false) }
-    var isWheelScrolling by remember(columnData.path) { mutableStateOf(false) }
-    var lastWheelScrollAtMs by remember(columnData.path) { mutableLongStateOf(0L) }
     val focusRequester = remember(columnData.path) { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val isWindowFocused = LocalWindowInfo.current.isWindowFocused
@@ -330,30 +335,15 @@ fun DirectoryColumn(
         }
     }
 
-    // keep the thumb visible briefly while the wheel scrolls
-    LaunchedEffect(isMouseInsideColumn, lastWheelScrollAtMs) {
-        if (!isMouseInsideColumn) {
-            isWheelScrolling = false
-            lastWheelScrollAtMs = 0L
-            return@LaunchedEffect
-        }
-        if (lastWheelScrollAtMs == 0L) return@LaunchedEffect
-        isWheelScrolling = true
-        while (isMouseInsideColumn && getCurrentTimeMillis() - lastWheelScrollAtMs < 500) {
-            delay(32)
-        }
-        isWheelScrolling = false
-    }
-
     val currentOnScrollProgressChange by rememberUpdatedState(onScrollProgressChange)
     LaunchedEffect(listState) {
-        snapshotFlow { listState.layoutInfo to itemHeightsPx.toMap() }.collect { (layoutInfo, heights) ->
+        snapshotFlow { Triple(listState.layoutInfo, itemHeightsPx.toMap(), isMouseInsideColumn) }.collect { (layoutInfo, heights, mouseInside) ->
             currentOnScrollProgressChange(
                 layoutInfo.scrollMetrics(directoryMetrics(heights))?.let { metrics ->
                     ColumnScrollIndicator(
                         progress = metrics.progress,
                         thumbFraction = metrics.thumbFraction,
-                        isVisible = isMouseInsideColumn && isWheelScrolling
+                        isVisible = mouseInside
                     )
                 }
             )
@@ -362,6 +352,28 @@ fun DirectoryColumn(
 
     LaunchedEffect(columnData.path) {
         listState.scrollToItem(0)
+    }
+    LaunchedEffect(revealItemPath, groupingLayout, filterQuery) {
+        if (revealItemPath == null) return@LaunchedEffect
+        val displayIndex = displayedItems.indexOfFirst { it.path == revealItemPath }
+        if (displayIndex < 0 && filterQuery.isNotEmpty()) {
+            filterQuery = ""
+            isFilterOpen = false
+            return@LaunchedEffect
+        }
+        val collapsedGroup = groupingLayout.groups.firstOrNull {
+            it.title in collapsedGroupTitles && displayIndex in it.itemIndices
+        }
+        if (collapsedGroup != null) {
+            onCollapsedGroupTitlesChange(collapsedGroupTitles - collapsedGroup.title)
+            return@LaunchedEffect
+        }
+        groupingLayout.lazyIndexByItemIndex[displayIndex]?.let { listState.scrollToItem(it) }
+        if (displayIndex >= 0) {
+            focusedGroupHeaderTitle = null
+            keyboardFocusedIndex = displayIndex
+        }
+        onRevealItemConsumed()
     }
     LaunchedEffect(isFilterOpen) {
         if (isFilterOpen) filterFocusRequester.requestFocus()
@@ -652,14 +664,7 @@ fun DirectoryColumn(
                     val event = awaitPointerEvent()
                     when (event.type) {
                         PointerEventType.Enter -> isMouseInsideColumn = true
-                        PointerEventType.Exit -> {
-                            isMouseInsideColumn = false
-                            lastWheelScrollAtMs = 0L
-                        }
-                        PointerEventType.Scroll -> {
-                            val scrollDelta = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
-                            if (scrollDelta != 0f) lastWheelScrollAtMs = getCurrentTimeMillis()
-                        }
+                        PointerEventType.Exit -> isMouseInsideColumn = false
                     }
                 }
             }
@@ -672,7 +677,7 @@ fun DirectoryColumn(
     ) {
         Column {
             // Column header with path
-            DirectoryColumnHeader(
+            if (isHeaderVisible) DirectoryColumnHeader(
                 columnTitle = columnTitle,
                 columnSubtitle = columnSubtitle,
                 isTargetSelected = isTargetSelected,
@@ -686,6 +691,7 @@ fun DirectoryColumn(
                 },
                 onHeaderClick = onHeaderClick,
                 onHeaderRightClick = onHeaderRightClick,
+                onHeaderMiddleClick = { onCopyColumn(NavigationTreeDuplicatePlacement.AfterSourceTree) },
                 onTreeDragChanged = onTreeDragChanged,
                 onCloseColumn = onCloseColumn,
                 onOpenTerminal = onOpenTerminal,
@@ -710,8 +716,22 @@ fun DirectoryColumn(
                 dimensions = dimensions,
                 focusRequester = filterFocusRequester,
                 onFocusChanged = { isFilterInputFocused = it },
-                onQueryChange = { filterQuery = it },
-                onClear = { filterQuery = "" }
+                onQueryChange = { nextQuery ->
+                    filterQuery = nextQuery
+                    if (nextQuery.isEmpty()) {
+                        isFilterOpen = false
+                        isFilterInputFocused = false
+                        focusedGroupHeaderTitle = null
+                        focusRequester.requestFocus()
+                    }
+                },
+                onClear = {
+                    filterQuery = ""
+                    isFilterOpen = false
+                    isFilterInputFocused = false
+                    focusedGroupHeaderTitle = null
+                    focusRequester.requestFocus()
+                }
             )
 
 
@@ -721,31 +741,15 @@ fun DirectoryColumn(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .pointerInput(Unit) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                if (event.type == PointerEventType.Scroll) {
-                                    val change = event.changes.firstOrNull()
-                                    if (change?.scrollDelta?.y != 0f) {
-                                        lastWheelScrollAtMs = getCurrentTimeMillis()
-                                    }
-                                    change?.scrollDelta?.x?.let { deltaX ->
-                                        if (deltaX != 0f) onDragHorizontally(deltaX)
-                                    }
-
-                                    // vertical wheel stays in this column only
-                                }
-                            }
-                        }
-                    }
                     .pointerInput(onDragHorizontally) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
+                            val velocityTracker = VelocityTracker()
                             val downX = down.position.x - horizontalScrollOffset()
                             val downY = down.position.y
                             var lastX = downX
                             var isHorizontalDrag = false
+                            velocityTracker.addPosition(down.uptimeMillis, Offset(downX, downY))
 
                             while (true) {
                                 val event = awaitPointerEvent()
@@ -753,10 +757,11 @@ fun DirectoryColumn(
                                 if (change.isConsumed) break
 
                                 val currentX = change.position.x - horizontalScrollOffset()
+                                val currentY = change.position.y
                                 val deltaX = currentX - lastX
                                 lastX = currentX
                                 val totalX = currentX - downX
-                                val totalY = change.position.y - downY
+                                val totalY = currentY - downY
                                 if (!isHorizontalDrag &&
                                     kotlin.math.abs(totalX) > viewConfiguration.touchSlop &&
                                     kotlin.math.abs(totalX) > kotlin.math.abs(totalY)
@@ -766,9 +771,15 @@ fun DirectoryColumn(
 
                                 if (isHorizontalDrag) {
                                     event.changes.forEach { it.consume() }
+                                    velocityTracker.addPosition(change.uptimeMillis, Offset(currentX, currentY))
                                     onDragHorizontally(deltaX)
                                 }
-                                if (!change.pressed) break
+                                if (!change.pressed) {
+                                    if (isHorizontalDrag) {
+                                        onDragReleased(velocityTracker.calculateVelocity().x)
+                                    }
+                                    break
+                                }
                             }
                         }
                     }
@@ -904,7 +915,8 @@ fun DirectoryColumn(
                                         else onItemClick(entry.sourceIndex, item, false)
                                     },
                                     onDoubleClick = { onItemDoubleClick(item) },
-                                    onRightClick = { onItemRightClick(item); onActivateDirectory() }
+                                    onRightClick = { onItemRightClick(item); onActivateDirectory() },
+                                    onMiddleClick = { onItemMiddleClick(item) }
                                 )
                                 }
                             }
@@ -944,7 +956,8 @@ fun DirectoryColumn(
                                 else onItemClick(entry.sourceIndex, item, false)
                             },
                             onDoubleClick = { onItemDoubleClick(item) },
-                            onRightClick = { onItemRightClick(item); onActivateDirectory() }
+                            onRightClick = { onItemRightClick(item); onActivateDirectory() },
+                            onMiddleClick = { onItemMiddleClick(item) }
                         )
                         }
                     }

@@ -17,7 +17,10 @@ data class StructuredTreeItem(
     override val name: String,
     override val path: String,
     override val isDirectory: Boolean,
-    override val size: Long
+    override val size: Long,
+    override val valueLabel: String? = null,
+    override val copyText: String? = null,
+    val sourceRange: IntRange? = null
 ) : FileSystemItem {
     override val lastModified: Long get() = 0L
 }
@@ -26,12 +29,15 @@ data class StructuredTreeItem(
 interface StructuredTreeAdapter {
     val format: String
     val fileExtensions: Set<String>
+    val supportsRawText: Boolean get() = false
 
     fun children(location: StructuredTreeLocation, sourceText: String): List<StructuredTreeItem>
 
     fun legacyLocation(path: String): StructuredTreeLocation? = null
 
     fun fallbackTitle(location: StructuredTreeLocation): String? = null
+
+    fun rawText(location: StructuredTreeLocation, sourceText: String): StructuredTreeSourceSnippet? = null
 }
 
 private fun encodeStructuredPathValue(value: String): String = value
@@ -147,4 +153,19 @@ fun loadStructuredTreeColumn(path: String, readText: (String) -> String): Column
         sortType = SortType.NAME,
         sortOrder = SortOrder.ASCENDING
     )
+}
+
+data class StructuredTreeSourceSnippet(
+    val text: String,
+    val start: Int,
+    val endInclusive: Int
+)
+
+fun loadStructuredTreeRawText(
+    path: String,
+    readText: (String) -> String
+): StructuredTreeSourceSnippet? {
+    val location = structuredTreeLocation(path) ?: return null
+    val adapter = StructuredTreeFormats.byFormat(location.format) ?: return null
+    return adapter.rawText(location, readText(location.sourcePath))
 }

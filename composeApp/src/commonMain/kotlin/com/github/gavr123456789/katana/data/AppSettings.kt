@@ -10,6 +10,8 @@ data class AppSettings(
     val favoritesCollapsed: Boolean = false,
     val collapsedDirectoryGroups: Map<String, Map<String, List<String>>> = emptyMap(),
     val directorySortPreferences: Map<String, DirectorySortPreference> = emptyMap(),
+    val audioAutoNextEnabled: Boolean = true,
+    val matchNewColumnWidth: Boolean = false,
     val theme: String = "katana_orange",
     val themes: List<ThemeDefinition> = ThemeDefinition.defaults()
 )

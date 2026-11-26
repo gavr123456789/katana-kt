@@ -4,6 +4,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +39,9 @@ internal fun MediaPreviewHeader(
     showChapterPane: Boolean,
     onChapterPaneToggle: () -> Unit,
     onMetadataDialogOpen: () -> Unit,
+    showAutoNextButton: Boolean = false,
+    autoNextEnabled: Boolean = false,
+    onToggleAutoNext: () -> Unit = {},
     isExpanded: Boolean,
     onExpandClick: () -> Unit,
     focusRequester: FocusRequester,
@@ -62,6 +66,16 @@ internal fun MediaPreviewHeader(
                 isExpanded = isExpanded,
                 onExpandClick = onExpandClick
             ) {
+                    if (showAutoNextButton) {
+                        PreviewHeaderIconButton(
+                            tooltip = "Auto next",
+                            icon = Icons.Filled.SkipNext,
+                            contentDescription = if (autoNextEnabled) "Auto next enabled" else "Auto next disabled",
+                            dimensions = dimensions,
+                            tint = if (autoNextEnabled) MaterialTheme.colorScheme.primary else null,
+                            onClick = onToggleAutoNext
+                        )
+                    }
                     MediaVolumeControls(
                         muted = muted,
                         volume = volume,

@@ -17,6 +17,7 @@ import com.github.gavr123456789.katana.models.restoredDirectorySelectedIndex
 import com.github.gavr123456789.katana.models.structuredPreviewColumnForFile
 import com.github.gavr123456789.katana.models.structuredPreviewTitle
 import com.github.gavr123456789.katana.models.FinderState
+import com.github.gavr123456789.katana.utils.FileTypeRegistry
 import com.github.gavr123456789.katana.utils.getFileName
 import com.github.gavr123456789.katana.utils.isAudioFile
 import com.github.gavr123456789.katana.utils.isEpubFile
@@ -150,6 +151,7 @@ internal fun restoredFinderState(
                     isImageFile(path) -> ColumnType.ImagePreview(path, name)
                     isAudioFile(path) -> ColumnType.AudioPreview(path, name)
                     isVideoFile(path) -> ColumnType.VideoPreview(path, name)
+                    FileTypeRegistry.isReaderDocument(path) -> ColumnType.EpubPreview(path, name)
                     isTextFile(path) -> ColumnType.TextEditor(path, name)
                     isSqliteFile(path) -> ColumnType.SqlitePreview(path, name)
                     isStructuredTreeFile(path) -> structuredPreviewColumnForFile(path, name)

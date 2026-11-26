@@ -17,6 +17,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         AndroidSafFiles.initialize(applicationContext)
+        PdfPrintContextHolder.current = applicationContext
 
         setContent {
             val pendingFolderSelection = remember { mutableStateOf<((String) -> Unit)?>(null) }

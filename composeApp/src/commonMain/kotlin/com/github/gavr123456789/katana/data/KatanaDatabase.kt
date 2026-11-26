@@ -74,6 +74,16 @@ class KatanaDatabase(
         save(currentState.copy(sessions = newSessions))
     }
 
+    fun updateWorkspaces(workspaces: List<WorkspaceState>, activeWorkspaceId: String?) {
+        val currentState = load()
+        save(
+            currentState.copy(
+                workspaces = workspaces,
+                activeWorkspaceId = activeWorkspaceId
+            )
+        )
+    }
+
     fun updateMediaProgress(mediaProgress: Map<String, MediaProgress>) {
         val currentState = load()
         val mergedProgress = currentState.mediaProgress + mediaProgress

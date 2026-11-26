@@ -7,8 +7,17 @@ import com.github.gavr123456789.katana.models.TerminalData
 @Serializable
 data class AppState(
     val sessions: List<SessionState> = emptyList(),
+    val workspaces: List<WorkspaceState> = emptyList(),
+    val activeWorkspaceId: String? = null,
     val terminalStates: Map<String, TerminalData> = emptyMap(),
     val mediaProgress: Map<String, MediaProgress> = emptyMap()
+)
+
+@Serializable
+data class WorkspaceState(
+    val id: String,
+    val name: String,
+    val session: SessionState? = null
 )
 
 @Serializable

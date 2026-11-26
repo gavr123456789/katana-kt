@@ -21,6 +21,7 @@ import com.github.gavr123456789.katana.utils.isImageFile
 import com.github.gavr123456789.katana.utils.isEpubFile
 import com.github.gavr123456789.katana.utils.isPdfFile
 import com.github.gavr123456789.katana.utils.isSqliteFile
+import com.github.gavr123456789.katana.utils.FileTypeRegistry
 import com.github.gavr123456789.katana.utils.isTextFile
 import com.github.gavr123456789.katana.utils.sortItems
 
@@ -118,6 +119,7 @@ fun rebuildAffectedNavigationTrees(
                         isSqliteFile(selectedItem) -> ColumnType.SqlitePreview(selectedItem.path, selectedItem.name)
                         isStructuredTreeFile(selectedItem.path) ->
                             requireNotNull(structuredPreviewColumnForFile(selectedItem.path, selectedItem.name))
+                        FileTypeRegistry.isReaderDocument(selectedItem.path) -> ColumnType.EpubPreview(selectedItem.path, selectedItem.name)
                         isTextFile(selectedItem) -> ColumnType.TextEditor(selectedItem.path, selectedItem.name)
                         else -> null
                     } ?: break

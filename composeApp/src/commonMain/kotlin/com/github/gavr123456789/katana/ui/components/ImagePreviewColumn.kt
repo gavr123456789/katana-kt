@@ -16,12 +16,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.layout.ContentScale
@@ -42,11 +45,14 @@ import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.size.Size
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 import com.github.gavr123456789.katana.ui.UiDimensions
 import com.github.gavr123456789.katana.models.PreviewColumnKeyboardCommand
 import com.github.gavr123456789.katana.models.previewColumnKeyboardCommand
+import com.github.gavr123456789.katana.utils.FileTypeRegistry
 
 @Composable
 fun ImagePreviewColumn(
@@ -71,7 +77,8 @@ fun ImagePreviewColumn(
     onExpandClick: () -> Unit,
     onCloseRequest: () -> Unit,
     onDeleteRequest: () -> Unit,
-    keyboardShortcutsEnabled: Boolean
+    keyboardShortcutsEnabled: Boolean,
+    readImageBytes: (String) -> ByteArray? = { null }
 ) {
     val focusRequester = remember(imagePath) { FocusRequester() }
     val imageScrollState = remember(imagePath) { ScrollState(0) }
@@ -91,6 +98,17 @@ fun ImagePreviewColumn(
     val imagePainter = rememberAsyncImagePainter(model = imageRequest, imageLoader = imageLoader)
     val imagePainterState by imagePainter.state.collectAsState()
 
+    var iconImageBitmap by remember(imagePath) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(imagePath, readImageBytes) {
+        val extension = FileTypeRegistry.extension(imagePath)
+        if (extension != "ico") {
+            iconImageBitmap = null
+            return@LaunchedEffect
+        }
+        val bytes = readImageBytes(imagePath)
+        iconImageBitmap = bytes?.let { withContext(Dispatchers.IO) { decodeIconImageBitmap(it) } }
+    }
+
     LaunchedEffect(imagePath, preloadImagePaths, imageLoader) {
         preloadImagePaths.asSequence()
             .filter { it != imagePath }
@@ -104,14 +122,19 @@ fun ImagePreviewColumn(
                 )
             }
     }
-    val imageAspectRatio = remember(imagePainterState) {
-        val intrinsicSize = imagePainter.intrinsicSize
-        if (intrinsicSize.width.isFinite() && intrinsicSize.height.isFinite() &&
-            intrinsicSize.width > 0f && intrinsicSize.height > 0f
-        ) {
-            intrinsicSize.width / intrinsicSize.height
+    val imageAspectRatio = remember(imagePainterState, iconImageBitmap) {
+        val icon = iconImageBitmap
+        if (icon != null && icon.width > 0 && icon.height > 0) {
+            icon.width.toFloat() / icon.height.toFloat()
         } else {
-            1f
+            val intrinsicSize = imagePainter.intrinsicSize
+            if (intrinsicSize.width.isFinite() && intrinsicSize.height.isFinite() &&
+                intrinsicSize.width > 0f && intrinsicSize.height > 0f
+            ) {
+                intrinsicSize.width / intrinsicSize.height
+            } else {
+                1f
+            }
         }
     }
 
@@ -213,14 +236,26 @@ fun ImagePreviewColumn(
                         .fillMaxSize()
                         .verticalScroll(imageScrollState)
                 ) {
-                    Image(
-                        painter = imagePainter,
-                        contentDescription = fileName,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(imageAspectRatio),
-                        contentScale = ContentScale.Fit
-                    )
+                    val iconBitmap = iconImageBitmap
+                    if (iconBitmap != null) {
+                        Image(
+                            bitmap = iconBitmap,
+                            contentDescription = fileName,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(imageAspectRatio),
+                            contentScale = ContentScale.Fit
+                        )
+                    } else {
+                        Image(
+                            painter = imagePainter,
+                            contentDescription = fileName,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(imageAspectRatio),
+                            contentScale = ContentScale.Fit
+                        )
+                    }
                 }
             } else {
                 Box(
@@ -229,14 +264,26 @@ fun ImagePreviewColumn(
                         .padding(imagePadding),
                     contentAlignment = Alignment.Center
                 ) {
-                    Image(
-                        painter = imagePainter,
-                        contentDescription = fileName,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Fit
-                    )
+                    val iconBitmap = iconImageBitmap
+                    if (iconBitmap != null) {
+                        Image(
+                            bitmap = iconBitmap,
+                            contentDescription = fileName,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Fit
+                        )
+                    } else {
+                        Image(
+                            painter = imagePainter,
+                            contentDescription = fileName,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Fit
+                        )
+                    }
                 }
             }
         }
     }
 }
+
+internal expect fun decodeIconImageBitmap(bytes: ByteArray): ImageBitmap?

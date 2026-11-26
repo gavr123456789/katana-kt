@@ -16,12 +16,17 @@ import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Workspaces
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.semantics
@@ -29,6 +34,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.github.gavr123456789.katana.models.favoriteDragAutoScrollDelta
+import com.github.gavr123456789.katana.data.WorkspaceState
 import com.github.gavr123456789.katana.models.MountedVolume
 import com.github.gavr123456789.katana.utils.getFileName
 import kotlinx.coroutines.delay
@@ -39,10 +45,18 @@ fun FavoritesSidebar(
     mountedVolumes: List<MountedVolume> = emptyList(),
     collapsed: Boolean,
     activePath: String,
+    workspaces: List<WorkspaceState> = emptyList(),
+    activeWorkspaceId: String? = null,
     isAvailable: (String) -> Boolean,
     onOpen: (String) -> Unit,
+    onOpenAsNewTree: (String) -> Unit,
     onRemove: (String) -> Unit,
     onReorder: (String, Int) -> Unit,
+    onOpenWorkspace: (String) -> Unit,
+    onRenameWorkspace: (String) -> Unit,
+    onAddWorkspace: () -> Unit,
+    onRemoveWorkspace: (String) -> Unit,
+    onReorderWorkspace: (String, Int) -> Unit,
     onToggleCollapsed: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -97,7 +111,8 @@ fun FavoritesSidebar(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 6.dp, vertical = 2.dp)
-                                    .clickable(enabled = available) { onOpen(volume.path) },
+                                    .clickable(enabled = available) { onOpen(volume.path) }
+                                    .then(openOnMiddleClick(volume.path, onOpenAsNewTree)),
                                 color = if (isActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
                                 contentColor = if (isActive) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                                 shape = MaterialTheme.shapes.small,
@@ -136,6 +151,183 @@ fun FavoritesSidebar(
                     }
                     HorizontalDivider(modifier = Modifier.padding(top = 6.dp))
                 }
+                Text(
+                    "Workspaces",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, top = 10.dp, end = 4.dp, bottom = 4.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    WithTooltip("Add workspace") {
+                        IconButton(onClick = onAddWorkspace, modifier = Modifier.size(30.dp)) {
+                            Icon(Icons.Filled.Add, contentDescription = "Add workspace", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+                if (workspaces.isEmpty()) {
+                    Text(
+                        "No workspaces",
+                        modifier = Modifier.padding(start = 12.dp, bottom = 6.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    val workspaceListState = rememberLazyListState()
+                    var draggingWorkspaceId by remember { mutableStateOf<String?>(null) }
+                    var workspaceDragStartRowOffset by remember { mutableFloatStateOf(0f) }
+                    var workspaceDragOffset by remember { mutableFloatStateOf(0f) }
+                    var workspaceDragPointerY by remember { mutableFloatStateOf(0f) }
+                    val latestWorkspaces by rememberUpdatedState(workspaces)
+                    val latestOnReorderWorkspace by rememberUpdatedState(onReorderWorkspace)
+                    val workspaceDensity = LocalDensity.current
+                    val workspaceEdgeThresholdPx = with(workspaceDensity) { 48.dp.toPx() }
+                    val workspaceMaxScrollStepPx = with(workspaceDensity) { 20.dp.toPx() }
+
+                    LazyColumn(
+                        state = workspaceListState,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 180.dp)
+                            .padding(horizontal = 6.dp),
+                        contentPadding = PaddingValues(vertical = 2.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        itemsIndexed(workspaces, key = { _, workspace -> workspace.id }) { index, workspace ->
+                            val isActive = workspace.id == activeWorkspaceId
+                            val workspaceRowOffset = workspaceListState.layoutInfo.visibleItemsInfo
+                                .firstOrNull { it.key == workspace.id }
+                                ?.offset
+                                ?.toFloat() ?: 0f
+                            val isDraggingWorkspace = draggingWorkspaceId == workspace.id
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .graphicsLayer {
+                                        if (isDraggingWorkspace) {
+                                            translationY = workspaceDragStartRowOffset + workspaceDragOffset - workspaceRowOffset
+                                            shadowElevation = 8f
+                                            alpha = 0.92f
+                                        }
+                                    }
+                                    .pointerInput(workspace.id) {
+                                        var pointerOffsetY = 0f
+                                        detectDragGesturesAfterLongPress(
+                                            onDragStart = { offset ->
+                                                draggingWorkspaceId = workspace.id
+                                                workspaceDragOffset = 0f
+                                                pointerOffsetY = offset.y
+                                                workspaceDragStartRowOffset = workspaceListState.layoutInfo.visibleItemsInfo
+                                                    .firstOrNull { it.key == workspace.id }
+                                                    ?.offset
+                                                    ?.toFloat() ?: 0f
+                                                workspaceDragPointerY = workspaceDragStartRowOffset + pointerOffsetY
+                                            },
+                                            onDrag = { change, amount ->
+                                                change.consume()
+                                                workspaceDragOffset += amount.y
+                                                workspaceDragPointerY = workspaceDragStartRowOffset + pointerOffsetY + workspaceDragOffset
+                                                val target = workspaceListState.layoutInfo.visibleItemsInfo
+                                                    .firstOrNull { workspaceDragPointerY < it.offset + it.size / 2f }
+                                                    ?: workspaceListState.layoutInfo.visibleItemsInfo.lastOrNull()
+                                                val targetIndex = target?.index
+                                                if (targetIndex != null && latestWorkspaces.getOrNull(targetIndex)?.id != workspace.id) {
+                                                    latestOnReorderWorkspace(workspace.id, targetIndex)
+                                                }
+                                            },
+                                            onDragEnd = {
+                                                draggingWorkspaceId = null
+                                                workspaceDragOffset = 0f
+                                                workspaceDragPointerY = 0f
+                                            },
+                                            onDragCancel = {
+                                                draggingWorkspaceId = null
+                                                workspaceDragOffset = 0f
+                                                workspaceDragPointerY = 0f
+                                            }
+                                        )
+                                    }
+                                    .clickable { onOpenWorkspace(workspace.id) },
+                                color = if (isActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                                contentColor = if (isActive) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                shape = MaterialTheme.shapes.small,
+                                tonalElevation = if (isActive) 2.dp else 0.dp
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 2.dp, top = 5.dp, bottom = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Workspaces,
+                                        contentDescription = "Workspace",
+                                        modifier = Modifier.size(18.dp),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = workspace.name,
+                                        modifier = Modifier.weight(1f).padding(start = 7.dp, end = 2.dp),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                    IconButton(onClick = { onRenameWorkspace(workspace.id) }, modifier = Modifier.size(30.dp)) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Edit,
+                                            contentDescription = "Rename ${workspace.name}",
+                                            modifier = Modifier.size(16.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (workspaces.size > 1) {
+                                        IconButton(onClick = { onRemoveWorkspace(workspace.id) }, modifier = Modifier.size(30.dp)) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Close,
+                                                contentDescription = "Remove ${workspace.name}",
+                                                modifier = Modifier.size(16.dp),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Filled.DragIndicator,
+                                        contentDescription = "Hold and drag to reorder workspace",
+                                        modifier = Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    LaunchedEffect(draggingWorkspaceId) {
+                        val workspaceId = draggingWorkspaceId ?: return@LaunchedEffect
+                        while (draggingWorkspaceId == workspaceId) {
+                            val layout = workspaceListState.layoutInfo
+                            val scrollDelta = favoriteDragAutoScrollDelta(
+                                pointerY = workspaceDragPointerY,
+                                viewportStart = layout.viewportStartOffset.toFloat(),
+                                viewportEnd = layout.viewportEndOffset.toFloat(),
+                                edgeSize = workspaceEdgeThresholdPx,
+                                maxStep = workspaceMaxScrollStepPx
+                            )
+                            if (scrollDelta != 0f) {
+                                workspaceListState.scrollBy(scrollDelta)
+                                val targetIndex = layout.visibleItemsInfo
+                                    .firstOrNull { workspaceDragPointerY < it.offset + it.size / 2f }
+                                    ?.index
+                                if (targetIndex != null && latestWorkspaces.getOrNull(targetIndex)?.id != workspaceId) {
+                                    latestOnReorderWorkspace(workspaceId, targetIndex)
+                                }
+                            }
+                            delay(16)
+                        }
+                    }
+                }
+                HorizontalDivider(modifier = Modifier.padding(top = 6.dp, bottom = 4.dp))
                 if (favoritePaths.isEmpty()) {
                     Box(Modifier.fillMaxSize().padding(12.dp), contentAlignment = Alignment.TopStart) {
                         Text("No favorite folders", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -229,7 +421,9 @@ fun FavoritesSidebar(
                                 tonalElevation = if (isActive) 2.dp else 0.dp
                             ) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().clickable { onOpen(path) }.padding(start = 8.dp, end = 2.dp, top = 5.dp, bottom = 5.dp),
+                                    modifier = Modifier.fillMaxWidth().clickable { onOpen(path) }
+                                        .then(openOnMiddleClick(path, onOpenAsNewTree))
+                                        .padding(start = 8.dp, end = 2.dp, top = 5.dp, bottom = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
@@ -288,6 +482,21 @@ fun FavoritesSidebar(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+private fun openOnMiddleClick(
+    path: String,
+    onOpenAsNewTree: (String) -> Unit
+): Modifier = Modifier.pointerInput(path) {
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent()
+            if (event.type == PointerEventType.Press && event.buttons.isTertiaryPressed) {
+                event.changes.forEach { it.consume() }
+                onOpenAsNewTree(path)
             }
         }
     }

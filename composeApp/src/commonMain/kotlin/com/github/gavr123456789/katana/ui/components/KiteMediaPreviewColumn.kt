@@ -1,6 +1,7 @@
 package com.github.gavr123456789.katana.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -37,6 +38,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -59,6 +63,7 @@ import com.github.gavr123456789.katana.FileSystemProvider
 import com.github.gavr123456789.katana.data.MediaProgress
 import com.github.gavr123456789.katana.models.PreviewColumnKeyboardCommand
 import com.github.gavr123456789.katana.models.previewColumnKeyboardCommand
+import com.github.gavr123456789.katana.utils.getCurrentTimeMillis
 import com.github.gavr123456789.katana.ui.UiDimensions
 import io.github.yuroyami.kiteplayer.MediaItem
 import io.github.yuroyami.kiteplayer.PlaybackStatus
@@ -98,7 +103,9 @@ fun KiteMediaPreviewColumn(
     savedMediaProgress: Map<String, MediaProgress> = emptyMap(),
     onMediaProgressChanged: (String, MediaProgress) -> Unit = { _, _ -> },
     onPlaybackPositionChanged: (Long) -> Unit = {},
-    onPlaybackPositionFinalized: (Long) -> Unit = onPlaybackPositionChanged
+    onPlaybackPositionFinalized: (Long) -> Unit = onPlaybackPositionChanged,
+    autoNextEnabled: Boolean = false,
+    onToggleAutoNext: () -> Unit = {}
 ) {
     val player = rememberKitePlayer()
     val snapshot by player.state.collectAsState()
@@ -289,6 +296,11 @@ fun KiteMediaPreviewColumn(
     LaunchedEffect(path, player) {
         while (true) {
             delay(200)
+            if (snapshot.status == PlaybackStatus.Ended) {
+                // do not keep the last second after playback finishes
+                persistPosition(0L)
+                continue
+            }
             val positionMs = progress.position.inWholeMilliseconds
             val isPlaying = snapshot.status.isActive
             val deltaSinceSave = positionMs - lastPersistedPositionMs
@@ -300,17 +312,52 @@ fun KiteMediaPreviewColumn(
         }
     }
 
+    LaunchedEffect(path, snapshot.status, autoNextEnabled) {
+        if (snapshot.status == PlaybackStatus.Ended) {
+            // a finished item starts fresh next time
+            persistPosition(0L)
+        }
+        if (!isVideo && autoNextEnabled && snapshot.status == PlaybackStatus.Ended && canNavigateNext) {
+            onNavigateNext()
+        }
+    }
+
     DisposableEffect(path) {
         onDispose {
-            val finalPositionMs = player.progress.value.position.inWholeMilliseconds
-            if (finalPositionMs != lastPersistedPositionMs) {
-                persistPosition(finalPositionMs)
+            if (player.state.value.status == PlaybackStatus.Ended) {
+                persistPosition(0L)
+                positionFinalizedCallback.value(0L)
+            } else {
+                val finalPositionMs = player.progress.value.position.inWholeMilliseconds
+                if (finalPositionMs != lastPersistedPositionMs) {
+                    persistPosition(finalPositionMs)
+                }
+                positionFinalizedCallback.value(finalPositionMs)
             }
-            positionFinalizedCallback.value(finalPositionMs)
         }
     }
 
     val hasVideo = snapshot.videoSize != null
+    var videoControlsVisible by remember(path, hasVideo) { mutableStateOf(hasVideo) }
+    var lastVideoPointerActivityMs by remember(path, hasVideo) {
+        mutableLongStateOf(getCurrentTimeMillis())
+    }
+    val showVideoControls: () -> Unit = {
+        videoControlsVisible = true
+        lastVideoPointerActivityMs = getCurrentTimeMillis()
+    }
+    LaunchedEffect(path, hasVideo) {
+        if (!hasVideo) return@LaunchedEffect
+        while (true) {
+            delay(500)
+            if (videoControlsVisible &&
+                getCurrentTimeMillis() - lastVideoPointerActivityMs >= 3_000L
+            ) {
+                videoControlsVisible = false
+            }
+        }
+    }
+
     PreviewColumnShell(
         shape = shape,
         focusRequester = focusRequester,
@@ -341,6 +388,9 @@ fun KiteMediaPreviewColumn(
                 showChapterPane = showChapterPane,
                 onChapterPaneToggle = { showChapterPane = !showChapterPane },
                 onMetadataDialogOpen = { showMetadataDialog = true },
+                showAutoNextButton = !isVideo,
+                autoNextEnabled = autoNextEnabled,
+                onToggleAutoNext = onToggleAutoNext,
                 isExpanded = isExpanded,
                 onExpandClick = onExpandClick,
                 focusRequester = focusRequester,
@@ -350,7 +400,29 @@ fun KiteMediaPreviewColumn(
 
             HorizontalDivider()
 
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .pointerInput(hasVideo) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                if (event.type == PointerEventType.Move ||
+                                    event.type == PointerEventType.Press
+                                ) {
+                                    showVideoControls()
+                                }
+                            }
+                        }
+                    }
+                    .pointerInput(hasVideo) {
+                        detectTapGestures {
+                            showVideoControls()
+                            togglePlayback()
+                        }
+                    }
+            ) {
                 val mediaContent: @Composable BoxScope.() -> Unit = {
                     if (hasVideo) {
                         KitePlayerVideo(
@@ -380,7 +452,8 @@ fun KiteMediaPreviewColumn(
                                 isSeeking = false
                                 focusRequester.requestFocus()
                             },
-                            onToggleFinished = focusRequester::requestFocus
+                            onToggleFinished = focusRequester::requestFocus,
+                            visible = videoControlsVisible
                         )
                     } else {
                         Column(

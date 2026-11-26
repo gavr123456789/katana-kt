@@ -61,6 +61,7 @@ fun StructuredPreviewColumn(
     onHeaderRightClick: () -> Unit,
     onExpandClick: () -> Unit,
     onCloseRequest: () -> Unit,
+    onPrintRequest: (() -> Unit)? = null,
     onDeleteRequest: () -> Unit,
     shouldRequestKeyboardFocus: Boolean,
     onKeyboardFocusRequestConsumed: () -> Unit,
@@ -191,7 +192,8 @@ fun StructuredPreviewColumn(
                 isTargetSelected = isTargetSelected,
                 onTreeDragChanged = onTreeDragChanged,
                 onExpandClick = onExpandClick,
-                onCloseRequest = onCloseRequest
+                onCloseRequest = onCloseRequest,
+                onPrintRequest = onPrintRequest
             )
 
 

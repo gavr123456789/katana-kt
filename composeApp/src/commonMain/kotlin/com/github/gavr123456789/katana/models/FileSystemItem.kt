@@ -7,5 +7,11 @@ interface FileSystemItem {
     val isDirectory: Boolean
     val size: Long // Size in bytes
     val lastModified: Long // Timestamp in milliseconds
+
+    // optional short value text used by structured previews
+    val valueLabel: String? get() = null
+
+    // optional exact text copied when a structured row is clicked
+    val copyText: String? get() = null
 }
 

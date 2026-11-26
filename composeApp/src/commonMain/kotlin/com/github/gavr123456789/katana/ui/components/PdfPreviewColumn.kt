@@ -2,7 +2,17 @@ package com.github.gavr123456789.katana.ui.components
 
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -13,6 +23,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Shape
 import com.github.gavr123456789.katana.FileSystemProvider
+import com.github.gavr123456789.katana.printDocument
 import com.github.gavr123456789.katana.contentIdentity
 import com.github.gavr123456789.katana.data.MediaProgress
 import com.github.gavr123456789.katana.models.PreviewEntry
@@ -22,6 +33,7 @@ import io.github.yuroyami.kitepdf.PdfDocument
 import io.github.yuroyami.kitepdf.core.KiteBookmark
 import io.github.yuroyami.kitepdf.epub.EpubDocument
 import io.github.yuroyami.kitepdf.core.KiteDocument
+import com.github.gavr123456789.katana.utils.FileTypeRegistry
 import io.github.yuroyami.kitepdf.core.KiteLocation
 import io.github.yuroyami.kitepdf.core.KiteOutlineItem
 import io.github.yuroyami.kitepdf.compose.KiteDocLayout
@@ -92,7 +104,14 @@ fun PdfPreviewColumn(
     var keyboardEntryId by remember(path) { mutableStateOf<String?>(null) }
     var isSearchInputFocused by remember(path) { mutableStateOf(false) }
     val progressCallback = rememberUpdatedState(onMediaProgressChanged)
+    var printError by remember(path) { mutableStateOf<String?>(null) }
     val document = loadedDocument?.document
+    // close the document only after it is no longer used
+    DisposableEffect(document) {
+        onDispose {
+            runCatching { document?.close() }
+        }
+    }
     val outlineEntries = remember(document) { documentPreviewEntries(document?.outline.orEmpty()) }
     val outlineTargets = remember(document) { documentPreviewTargets(document?.outline.orEmpty()) }
     val outlineAnchors = remember(document) { documentPreviewAnchors(document?.outline.orEmpty()) }
@@ -151,8 +170,13 @@ fun PdfPreviewColumn(
                 val bytes = fileSystemProvider.readBytes(path)
                 val identity = contentIdentity(bytes)
                 val progress = savedMediaProgress[identity]
-                val document: KiteDocument = when {
-                    path.endsWith(".epub", ignoreCase = true) -> EpubDocument.open(bytes)
+                val extension = FileTypeRegistry.extension(path)
+                val document: KiteDocument = when (extension) {
+                    "epub" -> EpubDocument.open(bytes)
+                    "fb2" -> EpubDocument.openFb2(bytes)
+                    "mobi", "kf8" -> EpubDocument.openMobi(bytes)
+                    "html", "htm" -> EpubDocument.openHtml(bytes)
+                    "txt" -> EpubDocument.openText(bytes)
                     else -> PdfDocument.open(bytes)
                 }
                 val initialBookmark = when {
@@ -174,7 +198,7 @@ fun PdfPreviewColumn(
                     document = document,
                     identity = identity,
                     initialBookmark = initialBookmark,
-                    initialPosition = if (path.endsWith(".epub", ignoreCase = true)) null else initialPosition
+                    initialPosition = if (extension != "pdf") null else initialPosition
                 )
             }.getOrElse { error ->
                 DocumentPreviewLoadResult(error = error.message ?: "Could not open this document.")
@@ -288,25 +312,47 @@ fun PdfPreviewColumn(
             val modes = ReaderThemeMode.entries
             themeMode = modes[(themeMode.ordinal + 1) % modes.size]
         },
+        onPrintRequest = {
+            val doc = loadedDocument?.document
+            if (doc != null) printError = printDocument(doc, null)
+        },
         content = {
             val currentViewerState = viewerState
-            when {
-                loadedDocument == null -> CenterProgress()
-                loadedDocument?.document == null -> CenterMessage(
-                    title = "Unable to preview document",
-                    detail = loadedDocument?.error.orEmpty()
-                )
-                currentViewerState == null -> CenterProgress()
-                else -> DocumentViewer(
-                        state = currentViewerState,
-                        layout = readerLayout,
-                        colors = viewerColors,
-                        showPageIndicator = showPageIndicator,
-                        showNavigationControls = showNavigationControls,
-                        showThumbnailStrip = showThumbnailStrip,
-                        requestViewerFocus = selectedTarget != null,
-                        onSearchInputFocusedChanged = { focused -> isSearchInputFocused = focused }
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                if (printError != null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.padding(8.dp)
+                    ) {
+                        Text(
+                            text = printError ?: "",
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(8.dp)
+                        )
+                    }
+                }
+                when {
+                    loadedDocument == null -> CenterProgress()
+                    loadedDocument?.document == null -> CenterMessage(
+                        title = "Unable to preview document",
+                        detail = loadedDocument?.error.orEmpty()
                     )
+                    currentViewerState == null -> CenterProgress()
+                    else -> DocumentViewer(
+                            state = currentViewerState,
+                            layout = readerLayout,
+                            colors = viewerColors,
+                            showPageIndicator = showPageIndicator,
+                            showNavigationControls = showNavigationControls,
+                            showThumbnailStrip = showThumbnailStrip,
+                            requestViewerFocus = selectedTarget != null,
+                            onSearchInputFocusedChanged = { focused -> isSearchInputFocused = focused }
+                        )
+                }
             }
         }
     )

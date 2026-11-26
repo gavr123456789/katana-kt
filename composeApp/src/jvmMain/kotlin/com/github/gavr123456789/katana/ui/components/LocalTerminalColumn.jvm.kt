@@ -16,6 +16,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -25,6 +26,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.DisposableEffect
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -103,23 +113,31 @@ actual fun LocalTerminalColumn(
     }
     val clipboardManager = LocalClipboardManager.current
     val focusRequester = remember { FocusRequester() }
-    val session = remember(path) {
-        runCatching { LocalPtyTerminalSessionFactory().create(path, theme) }.getOrNull()?.let { delegate ->
-            val capturingSession = CapturingTerminalSession(delegate, outputHistory)
-            capturingSession.restoreOutput(outputHistory)
-            capturingSession
-        }
-    }
+    var session by remember(path) { mutableStateOf<CapturingTerminalSession?>(null) }
 
-    DisposableEffect(session) {
+    val coroutineScope = rememberCoroutineScope()
+    DisposableEffect(path) {
+        val job = coroutineScope.launch(Dispatchers.IO) {
+            val delegate = runCatching { LocalPtyTerminalSessionFactory().create(path, theme) }.getOrNull()
+            delegate?.let {
+                val capturingSession = CapturingTerminalSession(it, outputHistory)
+                capturingSession.restoreOutput(outputHistory)
+                session = capturingSession
+            }
+        }
         onDispose {
-            session?.close()
+            val activeSession = session
+            session = null
+            CoroutineScope(Dispatchers.IO).launch {
+                activeSession?.close()
+            }
         }
     }
 
     val latestOnStateChange by rememberUpdatedState(onStateChange)
     LaunchedEffect(session) {
-        session?.output?.collect { output ->
+        session?.output?.collectLatest { output ->
+            delay(250)
             latestOnStateChange(output)
         }
     }
@@ -189,16 +207,13 @@ actual fun LocalTerminalColumn(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxSize()
-                        .padding(16.dp)
+                        .fillMaxSize(),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = "Terminal is not supported here",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
+                    CircularProgressIndicator()
                 }
             } else {
-                val activeSession = session
+                val activeSession = session ?: return@Column
                 Box(
                     modifier = Modifier
                         .weight(1f)

@@ -3,6 +3,7 @@ package com.github.gavr123456789.katana.ui.components
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Text
@@ -38,7 +39,8 @@ internal fun StructuredPreviewHeader(
     isTargetSelected: Boolean,
     onTreeDragChanged: (Int, Float, Boolean) -> Unit,
     onExpandClick: () -> Unit,
-    onCloseRequest: () -> Unit
+    onCloseRequest: () -> Unit,
+    onPrintRequest: (() -> Unit)? = null
 ) {
             PreviewHeaderSurface(
                 path = path,
@@ -95,6 +97,15 @@ internal fun StructuredPreviewHeader(
                         tooltip = themeTooltip ?: "Switch reading theme",
                         dimensions = dimensions,
                         onClick = onThemeClick
+                    )
+                }
+                if (onPrintRequest != null) {
+                    PreviewHeaderIconButton(
+                        tooltip = "Print",
+                        icon = Icons.Filled.Print,
+                        contentDescription = "Print",
+                        dimensions = dimensions,
+                        onClick = onPrintRequest
                     )
                 }
                 PreviewExpandButton(

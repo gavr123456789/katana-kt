@@ -1,12 +1,6 @@
 package com.github.gavr123456789.katana.models
 
-import com.fleeksoft.ksoup.Ksoup
-import com.fleeksoft.ksoup.nodes.Document
-import com.fleeksoft.ksoup.nodes.DataNode
-import com.fleeksoft.ksoup.nodes.Element
-import com.fleeksoft.ksoup.nodes.TextNode
-
-private object HtmlElementLabeler : MarkupElementLabeler {
+internal object HtmlElementLabeler : MarkupElementLabeler {
     override val preferredAttributeNames = listOf("id", "name", "title", "label", "href", "src")
     override val fallbackToFirstAttribute = false
     override fun scalarPrefixName(name: String) = "$name "
@@ -30,41 +24,23 @@ private object HtmlElementLabeler : MarkupElementLabeler {
 object HtmlTreeAdapter : StructuredTreeAdapter {
     override val format = "html"
     override val fileExtensions = setOf("html", "htm")
+    override val supportsRawText = true
 
     override fun children(
         location: StructuredTreeLocation,
         sourceText: String
     ): List<StructuredTreeItem> {
-        return MarkupTreeAdapter.children(location, sourceText, ::parseHtmlTree, HtmlElementLabeler)
+        return MarkupTreeAdapter.children(location, sourceText, MarkupTreeSourceParser::parseHtml, HtmlElementLabeler)
     }
 
     override fun fallbackTitle(location: StructuredTreeLocation): String {
         return MarkupTreeAdapter.fallbackTitle(location)
     }
 
-    private fun parseHtmlTree(sourceText: String): MarkupTreeNode {
-        val document = Ksoup.parse(sourceText)
-        return htmlContainer(document)
-    }
-
-    private fun htmlContainer(document: Document): MarkupTreeNode {
-        val element = if (document.children().size == 1) document.child(0) else document
-        val containerTag = element.tagName().lowercase()
-        val wrapper = if (containerTag == "html") {
-            elementToMarkupNode(element)
-        } else {
-            MarkupTreeNode("html", emptyList(), "", element.children().map(::elementToMarkupNode))
-        }
-        return MarkupTreeNode("", emptyList(), "", listOf(wrapper))
-    }
-
-    private fun elementToMarkupNode(element: Element): MarkupTreeNode {
-        val attributes = element.attributes().asList().map { attribute ->
-            MarkupAttribute(attribute.key, attribute.attributeValue ?: "")
-        }
-        val textParts = (element.childNodes().filterIsInstance<TextNode>().map { it.text() } +
-            element.childNodes().filterIsInstance<DataNode>().map { it.getWholeData() })
-        val children = element.childNodes().filterIsInstance<Element>().map(::elementToMarkupNode)
-        return MarkupTreeNode(element.tagName().lowercase(), attributes, textParts.joinToString(" "), children)
+    override fun rawText(
+        location: StructuredTreeLocation,
+        sourceText: String
+    ): StructuredTreeSourceSnippet? {
+        return MarkupTreeAdapter.rawText(location, sourceText, MarkupTreeSourceParser::parseHtml)
     }
 }

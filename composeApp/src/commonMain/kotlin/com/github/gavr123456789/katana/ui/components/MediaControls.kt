@@ -1,5 +1,10 @@
 package com.github.gavr123456789.katana.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -57,6 +62,7 @@ internal fun MediaControls(
     onSeekFraction: (Float) -> Unit,
     onSeekFinished: () -> Unit,
     onToggleFinished: () -> Unit,
+    visible: Boolean = true,
     showHoverPreview: Boolean = false,
     requestPreview: (suspend (Long) -> MediaPreviewFrame?)? = null
 ) {
@@ -76,10 +82,16 @@ internal fun MediaControls(
         hoverPreview = requestPreview?.invoke(hoverPositionMs)
     }
 
-    Column(
-        modifier = modifier.background(MaterialTheme.colorScheme.surface.copy(alpha = 0.90f))
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = fadeIn() + slideInVertically { it },
+        exit = fadeOut() + slideOutVertically { it }
     ) {
+        Column(
+            modifier = Modifier.background(MaterialTheme.colorScheme.surface.copy(alpha = 0.90f))
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+        ) {
         if (showHoverPreview && durationMs > 0 && hoverPositionMs != null) {
             Surface(
                 modifier = Modifier.padding(bottom = 4.dp).fillMaxWidth(),
@@ -155,6 +167,7 @@ internal fun MediaControls(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
         }
     }
 }

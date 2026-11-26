@@ -7,6 +7,7 @@ import com.github.gavr123456789.katana.utils.isEpubFile
 import com.github.gavr123456789.katana.utils.isPdfFile
 import com.github.gavr123456789.katana.utils.isSqliteFile
 import com.github.gavr123456789.katana.utils.isTextFile
+import com.github.gavr123456789.katana.utils.FileTypeRegistry
 import com.github.gavr123456789.katana.utils.sortItems
 
 /** State changes caused by opening the current row in a navigation column. */
@@ -128,6 +129,10 @@ fun openNavigationItemTransition(
             replacementColumns += requireNotNull(structuredPreviewColumnForFile(item.path, item.name))
             replacementIndices += -1
         }
+        FileTypeRegistry.isReaderDocument(item.path) -> {
+            replacementColumns += ColumnType.EpubPreview(item.path, item.name)
+            replacementIndices += -1
+        }
         isTextFile(item) -> {
             replacementColumns += ColumnType.TextEditor(item.path, item.name)
             replacementIndices += -1
@@ -152,7 +157,7 @@ fun openNavigationItemTransition(
         sourceDirectoryPath = currentColumn.data.path,
         shouldFocusOpenedDirectory = fromKeyboard && item.isDirectory,
         shouldFocusOpenedPreview = fromKeyboard &&
-            (isImageFile(item) || isAudioFile(item) || isVideoFile(item) || isPdfFile(item) || isEpubFile(item) || isSqliteFile(item) || isStructuredTreeFile(item.path)),
+            (isImageFile(item) || isAudioFile(item) || isVideoFile(item) || isPdfFile(item) || isEpubFile(item) || isSqliteFile(item) || isStructuredTreeFile(item.path) || FileTypeRegistry.isReaderDocument(item.path)),
         openedColumnIdentity = openedColumnIdentity
     )
 }
@@ -217,6 +222,7 @@ fun sortDirectoryNavigationTransition(
                 isVideoFile(item) -> ColumnType.VideoPreview(item.path, item.name)
                 isPdfFile(item) -> ColumnType.PdfPreview(item.path, item.name)
                 isEpubFile(item) -> ColumnType.EpubPreview(item.path, item.name)
+                FileTypeRegistry.isReaderDocument(item.path) -> ColumnType.EpubPreview(item.path, item.name)
                 isSqliteFile(item) -> ColumnType.SqlitePreview(item.path, item.name)
                 isTextFile(item) -> ColumnType.TextEditor(item.path, item.name)
                 else -> null

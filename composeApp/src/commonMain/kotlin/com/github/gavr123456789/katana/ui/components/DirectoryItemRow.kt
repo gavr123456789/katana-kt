@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
@@ -33,6 +34,7 @@ import com.github.gavr123456789.katana.models.FileSystemItem
 import com.github.gavr123456789.katana.utils.getCurrentTimeMillis
 import com.github.gavr123456789.katana.utils.getFileIcon
 import com.github.gavr123456789.katana.ui.UiDimensions
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -50,7 +52,8 @@ fun FileItemRow(
     onFocus: () -> Unit,
     onClick: (Boolean, Boolean) -> Unit,
     onDoubleClick: () -> Unit,
-    onRightClick: () -> Unit
+    onRightClick: () -> Unit,
+    onMiddleClick: () -> Unit = {}
 ) {
     val animatedSizeShare by animateFloatAsState(
         targetValue = sizeShare?.coerceIn(0f, 1f) ?: 0f,
@@ -73,6 +76,7 @@ fun FileItemRow(
         fileItem.isDirectory -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.onSurface
     }
+    val valueLabel = fileItem.valueLabel
     val sizeLabel = if (sizeBytes != null && sizeBytes > SIZE_LABEL_MIN_BYTES) {
         formatDirectoryItemSize(sizeBytes)
     } else {
@@ -103,6 +107,10 @@ fun FileItemRow(
                                 if (pressed.isSecondaryPressed) {
                                     onFocus()
                                     onRightClick()
+                                    pressPosition = null
+                                } else if (pressed.isTertiaryPressed) {
+                                    onFocus()
+                                    onMiddleClick()
                                     pressPosition = null
                                 } else {
                                     pressPosition = event.changes.firstOrNull()?.position
@@ -174,10 +182,28 @@ fun FileItemRow(
             // file name
             Text(
                 text = fileItem.name,
-                modifier = if (sizeLabel == null && !isPending) Modifier else Modifier.weight(1f),
+                modifier = if (valueLabel == null && sizeLabel == null && !isPending) {
+                    Modifier
+                } else {
+                    Modifier.weight(1f)
+                },
+                maxLines = if (valueLabel != null) 1 else Int.MAX_VALUE,
+                overflow = if (valueLabel != null) TextOverflow.Ellipsis else TextOverflow.Clip,
                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = dimensions.contentTextSize),
                 color = rowTextColor
             )
+            if (valueLabel != null) {
+                Text(
+                    text = valueLabel,
+                    modifier = Modifier.padding(start = 8.dp).weight(1f, fill = false),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontSize = dimensions.contentTextSize * 0.85f
+                    ),
+                    color = rowTextColor.copy(alpha = 0.8f)
+                )
+            }
             if (isPending) {
                 Icon(
                     imageVector = Icons.Filled.Schedule,

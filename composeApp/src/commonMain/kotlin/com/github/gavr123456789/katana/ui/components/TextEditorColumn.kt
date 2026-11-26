@@ -70,28 +70,6 @@ fun TextEditorColumn(
     onExpandClick: () -> Unit,
     keyboardShortcutsEnabled: Boolean = true
 ) {
-    if (FileTypeRegistry.isFb2(path)) {
-        Fb2ReaderColumn(
-            path = path,
-            fileName = fileName,
-            fileSystemProvider = fileSystemProvider,
-            dimensions = dimensions,
-            shape = shape,
-            treeIndex = treeIndex,
-            onTreeDragChanged = onTreeDragChanged,
-            onHeaderRightClick = onHeaderRightClick,
-            onExpandClick = onExpandClick,
-            isExpanded = isExpanded,
-            onCloseRequest = onCloseRequest,
-            onDuplicateRequest = onDuplicateRequest,
-            canClose = canClose,
-            keyboardShortcutsEnabled = keyboardShortcutsEnabled,
-            savedMediaProgress = savedMediaProgress,
-            onMediaProgressChanged = onMediaProgressChanged
-        )
-        return
-    }
-
     var textFieldValue by remember(path) { mutableStateOf(TextFieldValue(draft?.text.orEmpty())) }
     var isDirty by remember(path) { mutableStateOf(draft?.isDirty ?: false) }
     var observedSavedVersion by remember(path) { mutableIntStateOf(draft?.savedVersion ?: 0) }

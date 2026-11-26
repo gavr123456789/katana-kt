@@ -1,6 +1,9 @@
 package com.github.gavr123456789.katana
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.rememberSplineBasedDecay
+import androidx.compose.animation.core.AnimationState
+import androidx.compose.animation.core.animateDecay
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.snap
@@ -13,6 +16,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.NoteAdd
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Check
@@ -27,15 +31,27 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Dp
@@ -50,6 +66,7 @@ import com.github.gavr123456789.katana.ui.components.*
 import com.github.gavr123456789.katana.ui.dialogs.ConflictResolutionDialog
 import com.github.gavr123456789.katana.ui.dialogs.FileCreationDialog
 import com.github.gavr123456789.katana.ui.dialogs.RenameDialog
+import com.github.gavr123456789.katana.ui.dialogs.SettingsDialog
 import com.github.gavr123456789.katana.ui.dialogs.TrashDialog
 import com.github.gavr123456789.katana.utils.*
 import com.github.gavr123456789.katana.data.KatanaDatabase
@@ -59,6 +76,7 @@ import com.github.gavr123456789.katana.data.applyDirectorySortPreference
 import com.github.gavr123456789.katana.data.remapFileOperationSettings
 import com.github.gavr123456789.katana.data.updateCollapsedDirectoryGroups
 import com.github.gavr123456789.katana.data.SessionState
+import com.github.gavr123456789.katana.data.WorkspaceState
 import com.github.gavr123456789.katana.data.SavedColumn
 import com.github.gavr123456789.katana.data.SavedColumnType
 import com.github.gavr123456789.katana.data.MediaProgress
@@ -75,6 +93,48 @@ private data class PendingDirtyEditorAction(
     val continueAction: () -> Unit
 )
 
+private data class WorkspaceSnapshot(
+    val state: FinderState,
+    val columnWidthOverrides: Map<String, Float>,
+    val selectedFiles: Set<String>,
+    val selectionAnchor: SelectionAnchor?,
+    val isActionBarVisible: Boolean,
+    val showSelectedFilesDialog: Boolean,
+    val selectionPanelBasePath: String,
+    val selectionPanelPendingPaths: Set<String>,
+    val selectionPanelItemPaths: Set<String>,
+    val textEditorDrafts: Map<String, TextEditorDraft>,
+    val audioPlaybackPositions: Map<String, Long>,
+    val sortBarVisibleColumnIdentity: NavigationColumnIdentity?,
+    val imageToolBarVisibleColumnIdentity: NavigationColumnIdentity?,
+    val textEditorToolBarVisibleColumnIdentity: NavigationColumnIdentity?,
+    val expandedPreviewIdentity: NavigationColumnIdentity?,
+    val columnCollapseSnapshots: Map<String, NavigationTreeState>,
+    val selectedTargetColumnIdentity: NavigationColumnIdentity?,
+    val minimapScrollTarget: NavigationColumnIdentity?,
+    val requestedKeyboardFocusIdentity: NavigationColumnIdentity?,
+    val requestedKeyboardFocusFirstItem: Boolean,
+    val requestedKeyboardFocusPreviewIdentity: NavigationColumnIdentity?,
+    val requestedKeyboardFocusReaderStage: ReaderFocusStage?,
+    val focusedTreeId: Long?,
+    val initialDirectoryFocusRequested: Boolean,
+    val suppressedDirectorySelectionPath: String?,
+    val keyboardFolderPreviewTarget: KeyboardFolderPreviewTarget?,
+    val keyboardFilePreviewTarget: KeyboardFilePreviewTarget?,
+    val keyboardFolderPreviewData: KeyboardFolderPreviewContent?,
+    val keyboardFolderPreviewSortBarVisible: Boolean,
+    val keyboardStructuredPreviewTarget: KeyboardStructuredPreviewTarget?,
+    val requestedPreviewCloseScrollIdentity: NavigationColumnIdentity?,
+    val treeColumnCenters: Map<Int, Float>,
+    val activeTreeDrag: Pair<Int, Float>?,
+    val columnStripLeftInWindow: Float,
+    val columnStripRightInWindow: Float,
+    val directoryScrollProgress: Map<String, ColumnScrollIndicator>,
+    val directoryScrollControllers: Map<String, (Float) -> Unit>
+)
+
+private const val BOOK_PROGRESS_FLUSH_INTERVAL_MS = 3_000L
+
 @Composable
 fun ColumnFinder(
     startupDirectory: String? = null,
@@ -90,6 +150,7 @@ fun ColumnFinder(
         ?: settings.themes.firstOrNull()
         ?: ThemeDefinition.defaults().first()
     var showThemeDialog by remember { mutableStateOf(false) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
     var editingThemeId by remember { mutableStateOf<String?>(null) }
     val dimensions = remember(settings.size) { getDimensions(settings.size) }
     var mountedVolumes by remember { mutableStateOf(emptyList<MountedVolume>()) }
@@ -104,29 +165,44 @@ fun ColumnFinder(
         }
     }
 
+    val databaseState = remember { database.load() }
     val lastSession = remember { database.getMostRecentSession() }
-    val sessionId = remember { lastSession?.id ?: "session_${getCurrentTimeMillis()}" }
-    val parentId = remember { lastSession?.parentId }
-    val initialTerminalStates = remember { database.load().terminalStates }
+    val initialWorkspaces = databaseState.workspaces.ifEmpty {
+        listOf(WorkspaceState(id = "workspace_default", name = "Main", session = lastSession))
+    }
+    var workspaces by remember { mutableStateOf(initialWorkspaces) }
+    var activeWorkspaceId by remember {
+        mutableStateOf(databaseState.activeWorkspaceId ?: initialWorkspaces.first().id)
+    }
+    var workspaceSessions by remember {
+        mutableStateOf(initialWorkspaces.associate { workspace -> workspace.id to workspace.session })
+    }
+    var workspaceSnapshots by remember { mutableStateOf(emptyMap<String, WorkspaceSnapshot>()) }
+    val activeSession = workspaceSessions[activeWorkspaceId]
+    val sessionId = remember { activeSession?.id ?: "session_${getCurrentTimeMillis()}" }
+    val parentId = remember { activeSession?.parentId }
+    val initialTerminalStates = remember { databaseState.terminalStates }
 
     var state by remember {
         mutableStateOf(restoredFinderState(
-            lastSession = lastSession,
+            lastSession = activeSession,
             fileSystemProvider = fileSystemProvider,
             directoryListingCache = directoryListingCache,
             settings = settings,
-            terminalStates = initialTerminalStates
+            terminalStates = databaseState.terminalStates
         ))
     }
 
     var columnWidthOverrides by remember {
         mutableStateOf(
-            lastSession?.columns.orEmpty().mapNotNull { savedColumn ->
+            activeSession?.columns.orEmpty().mapNotNull { savedColumn ->
                 val key = savedColumnWidthKey(savedColumn) ?: return@mapNotNull null
                 normalizedColumnWidth(savedColumn.widthDp)?.let { key to it }
             }.toMap()
         )
     }
+    var renamingWorkspaceId by remember { mutableStateOf<String?>(null) }
+    var workspaceNameDraft by remember { mutableStateOf(TextFieldValue("")) }
     var resizingColumnIdentity by remember { mutableStateOf<NavigationColumnIdentity?>(null) }
     // one indicator per stable column keeps the resize strip useful for scrolling
     var directoryScrollProgress by remember { mutableStateOf(emptyMap<String, ColumnScrollIndicator>()) }
@@ -141,10 +217,10 @@ fun ColumnFinder(
         val availablePaths = state.columns
             .filterIsInstance<ColumnType.Directory>()
             .flatMapTo(mutableSetOf()) { directory -> directory.data.items.map { it.path } }
-        mutableStateOf<Set<String>>(lastSession?.selectedPaths.orEmpty().filter { it in availablePaths }.toSet())
+        mutableStateOf<Set<String>>(activeSession?.selectedPaths.orEmpty().filter { it in availablePaths }.toSet())
     }
     var selectionAnchor by remember {
-        val restoredAnchor = lastSession?.selectionAnchor?.takeIf { anchor ->
+        val restoredAnchor = activeSession?.selectionAnchor?.takeIf { anchor ->
             state.columns.filterIsInstance<ColumnType.Directory>().any { directory ->
                 directory.data.path == anchor.directoryPath &&
                     directory.data.items.any { item -> item.path == anchor.itemPath }
@@ -188,18 +264,83 @@ fun ColumnFinder(
         val restoredTextPaths = state.columns
             .filterIsInstance<ColumnType.TextEditor>()
             .mapTo(mutableSetOf()) { it.path }
-        val restoredDrafts = lastSession?.textEditorDrafts.orEmpty()
+        val restoredDrafts = activeSession?.textEditorDrafts.orEmpty()
             .filterKeys { it in restoredTextPaths }
             .mapValues { (_, text) -> TextEditorDraft(text = text, isDirty = true) }
         mutableStateOf<Map<String, TextEditorDraft>>(restoredDrafts)
     }
     var audioPlaybackPositions by remember {
-        val restoredPositions = lastSession?.columns.orEmpty()
+        val restoredPositions = activeSession?.columns.orEmpty()
             .filter { it.type == SavedColumnType.AUDIO && it.playbackPositionMs > 0L }
             .associate { it.path to it.playbackPositionMs }
         mutableStateOf(restoredPositions)
     }
     var mediaProgress by remember { mutableStateOf(database.load().mediaProgress) }
+    // invisible progress file, one per audiobook folder
+    // runs in a background coroutine and never blocks folder opening
+    var audiobookRecognition by remember { mutableStateOf(mapOf<String, Boolean>()) }
+    val bookWriteTracker = remember {
+        object {
+            var lastEncoded = emptyMap<String, String>()
+        }
+    }
+
+    fun bookPositionsFor(folder: String): Map<String, Long> =
+        audioPlaybackPositions.entries
+            .filter { (path, position) ->
+                position > 0 && normalizeBookFolderPath(getParentPath(path)) == folder
+            }
+            .associate { (path, position) -> getFileName(path) to position }
+
+    suspend fun recognizeBookFolder(folder: String) {
+        val key = normalizeBookFolderPath(folder)
+        if (audiobookRecognition.containsKey(key)) return
+        val files = withContext(Dispatchers.IO) { fileSystemProvider.listFiles(key) }
+        val isBook = files.isNotEmpty() && isAudiobookFolder(files)
+        if (isBook) {
+            val content = withContext(Dispatchers.IO) {
+                runCatching { fileSystemProvider.readText(audiobookProgressFilePath(key)) }.getOrNull()
+            }
+            val progress = content?.let { decodeAudiobookProgress(it) }
+            if (progress != null && progress.positions.isNotEmpty()) {
+                val byName = files.associateBy { it.name }
+                val additions = buildMap {
+                    for ((name, position) in progress.positions) {
+                        val file = byName[name] ?: continue
+                        if (file.path !in audioPlaybackPositions && position > 0) {
+                            put(file.path, position)
+                        }
+                    }
+                }
+                if (additions.isNotEmpty()) {
+                    audioPlaybackPositions = audioPlaybackPositions + additions
+                }
+            }
+        }
+        audiobookRecognition = audiobookRecognition + (key to isBook)
+    }
+
+    suspend fun flushBookProgress(books: Set<String>) {
+        if (books.isEmpty()) return
+        val now = getCurrentTimeMillis()
+        val payloads = mutableMapOf<String, String>()
+        for (folder in books) {
+            val positions = bookPositionsFor(folder)
+            if (positions.isEmpty()) continue
+            payloads[folder] = encodeAudiobookProgress(
+                AudiobookProgress(updatedAt = now, positions = positions)
+            )
+        }
+        if (payloads.isEmpty()) return
+        if (payloads == bookWriteTracker.lastEncoded) return
+        bookWriteTracker.lastEncoded = payloads
+        withContext(Dispatchers.IO) {
+            payloads.forEach { (folder, content) ->
+                runCatching { fileSystemProvider.writeText(audiobookProgressFilePath(folder), content) }
+            }
+        }
+    }
+
     val recordMediaProgress: (String, MediaProgress) -> Unit = { identity, update ->
         val previous = mediaProgress[identity] ?: MediaProgress()
         val next = previous.merge(update)
@@ -217,8 +358,8 @@ fun ColumnFinder(
     var expandedPreviewIdentity by remember {
         val restoredIndex = expandedPreviewColumnIndex(
             state = state,
-            path = lastSession?.expandedPreviewPath,
-            treeId = lastSession?.expandedPreviewTreeId
+            path = activeSession?.expandedPreviewPath,
+            treeId = activeSession?.expandedPreviewTreeId
         )
         mutableStateOf(restoredIndex?.let { expandedPreviewIdentityForColumn(state, it) })
     }
@@ -235,7 +376,7 @@ fun ColumnFinder(
     var requestedKeyboardFocusPreviewIdentity by remember { mutableStateOf<NavigationColumnIdentity?>(null) }
     var requestedKeyboardFocusReaderStage by remember { mutableStateOf<ReaderFocusStage?>(null) }
     var focusedDirectoryPath by remember {
-        val savedActiveDirectoryPath = lastSession?.activeDirectoryPath
+        val savedActiveDirectoryPath = activeSession?.activeDirectoryPath
         mutableStateOf(
             savedActiveDirectoryPath?.takeIf { savedPath ->
                 state.columns.any { column ->
@@ -248,9 +389,9 @@ fun ColumnFinder(
         mutableStateOf(
             restoredActiveNavigationTreeId(
                 state = state,
-                savedTreeId = lastSession?.activeTreeId,
-                savedTreeIndex = lastSession?.activeTreeIndex,
-                savedDirectoryPath = lastSession?.activeDirectoryPath
+                savedTreeId = activeSession?.activeTreeId,
+                savedTreeIndex = activeSession?.activeTreeIndex,
+                savedDirectoryPath = activeSession?.activeDirectoryPath
             )
         )
     }
@@ -377,6 +518,34 @@ fun ColumnFinder(
         }
     }
 
+    LaunchedEffect(state) {
+        val folders = state.navigationTrees.flatMap { tree ->
+            tree.columns.mapNotNull { column ->
+                (column as? ColumnType.Directory)?.data?.path
+            }
+        }.distinct()
+        for (folder in folders) {
+            recognizeBookFolder(folder)
+        }
+    }
+
+    LaunchedEffect(audiobookRecognition) {
+        while (true) {
+            delay(BOOK_PROGRESS_FLUSH_INTERVAL_MS)
+            flushBookProgress(audiobookRecognition.filterValues { it }.keys)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching {
+                kotlinx.coroutines.runBlocking {
+                    flushBookProgress(audiobookRecognition.filterValues { it }.keys)
+                }
+            }
+        }
+    }
+
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     // small helper to show one line feedback
@@ -480,8 +649,25 @@ fun ColumnFinder(
     val latestSessionSnapshot = remember { mutableStateOf(currentSessionSnapshot) }
     SideEffect { latestSessionSnapshot.value = currentSessionSnapshot }
 
+    fun workspaceSnapshotFor(workspaceId: String): SessionState? {
+        return if (workspaceId == activeWorkspaceId) {
+            latestSessionSnapshot.value
+        } else {
+            workspaceSessions[workspaceId]
+        }
+    }
+
+    val persistWorkspaces: (String?) -> Unit = { requestedWorkspaceId ->
+        val nextActiveWorkspaceId = requestedWorkspaceId ?: activeWorkspaceId
+        val nextWorkspaces = workspaces.map { workspace ->
+            workspace.copy(session = workspaceSnapshotFor(workspace.id))
+        }
+        database.updateWorkspaces(nextWorkspaces, nextActiveWorkspaceId)
+    }
+
     DisposableEffect(database, sessionId) {
         onDispose {
+            persistWorkspaces(activeWorkspaceId)
             database.updateSession(
                 latestSessionSnapshot.value.copy(lastActive = getCurrentTimeMillis())
             )
@@ -501,6 +687,8 @@ fun ColumnFinder(
     ) {
         delay(350)
         val sessionSnapshot = latestSessionSnapshot.value
+        workspaceSessions = workspaceSessions + (activeWorkspaceId to sessionSnapshot)
+        persistWorkspaces(activeWorkspaceId)
         database.updateSession(sessionSnapshot)
     }
 
@@ -544,7 +732,28 @@ fun ColumnFinder(
         }
     }
 
+    fun inheritNewColumnWidths(nextState: FinderState): Map<String, Float> {
+        if (!settings.matchNewColumnWidth) return columnWidthOverrides
+        var nextOverrides = columnWidthOverrides
+        nextState.columns.forEachIndexed { index, column ->
+            if (column !is ColumnType.Directory) return@forEachIndexed
+            val identity = navigationColumnIdentityForColumn(nextState, index) ?: return@forEachIndexed
+            val key = navigationColumnWidthKey(identity) ?: return@forEachIndexed
+            if (nextOverrides.containsKey(key)) return@forEachIndexed
+            val previousIndex = index - 1
+            if (previousIndex < 0) return@forEachIndexed
+            val previousIdentity = navigationColumnIdentityForColumn(nextState, previousIndex) ?: return@forEachIndexed
+            if (previousIdentity.treeId != identity.treeId) return@forEachIndexed
+            val previousKey = navigationColumnWidthKey(previousIdentity) ?: return@forEachIndexed
+            columnWidthOverrides[previousKey]?.let { previousWidth ->
+                nextOverrides = nextOverrides + (key to previousWidth)
+            }
+        }
+        return nextOverrides
+    }
+
     fun requestFinderState(nextState: FinderState, afterApply: () -> Unit = {}) {
+        columnWidthOverrides = inheritNewColumnWidths(nextState)
         val removedDirtyEditors = dirtyEditorPathsRemoved(
             currentEditorPaths = state.columns.filterIsInstance<ColumnType.TextEditor>().map { it.path },
             nextEditorPaths = nextState.columns.filterIsInstance<ColumnType.TextEditor>().map { it.path },
@@ -866,6 +1075,27 @@ fun ColumnFinder(
 
     val activePath = activeDirectoryPath(columns, focusedDirectoryPath) ?: fileSystemProvider.getUserHome()
     val displayedActivePath = fileSystemProvider.displayPathWithHomeAlias(activePath)
+    var pathDraft by remember(activeWorkspaceId) { mutableStateOf<TextFieldValue?>(null) }
+    var pathError by remember(activeWorkspaceId) { mutableStateOf<String?>(null) }
+    var pathFocusRequest by remember { mutableIntStateOf(0) }
+    val pathHome = fileSystemProvider.getUserHome()
+    val pathCompletion = remember(pathDraft, pathHome, mountedVolumes) {
+        pathDraft?.takeIf { it.selection.collapsed && it.selection.end == it.text.length }
+            ?.let { navigationPathCompletion(it.text, pathHome, mountedVolumes) }
+    }
+    val completionDirectory = pathCompletion?.directory
+    var completionItems by remember(completionDirectory) { mutableStateOf(emptyList<FileSystemItem>()) }
+    LaunchedEffect(completionDirectory) {
+        if (completionDirectory != null) {
+            completionItems = withContext(Dispatchers.IO) { fileSystemProvider.listFiles(completionDirectory) }
+        }
+    }
+    val pathSuggestions = remember(pathCompletion, pathHome, mountedVolumes, completionItems) {
+        pathCompletion?.suggestions(completionItems, navigationPathRoots(pathHome, mountedVolumes)).orEmpty()
+    }
+    var pathReveal by remember(activeWorkspaceId) {
+        mutableStateOf<Pair<NavigationColumnIdentity, String>?>(null)
+    }
     val minimapDensity = LocalDensity.current
     val minimapAvailableWidthDp = with(minimapDensity) {
         (columnStripRightInWindow - columnStripLeftInWindow).toDp().value
@@ -878,6 +1108,98 @@ fun ColumnFinder(
     val activateMinimapColumn: (NavigationColumnIdentity) -> Unit = { identity ->
         activateColumn(identity, activePath)
         minimapScrollTarget = identity
+    }
+
+    fun editActivePath() {
+        requestedKeyboardFocusIdentity = null
+        requestedKeyboardFocusPreviewIdentity = null
+        val text = pathDraft?.text ?: displayedActivePath
+        pathDraft = TextFieldValue(text, TextRange(0, text.length))
+        pathFocusRequest++
+    }
+
+    fun cancelPathEdit() {
+        pathDraft = null
+        pathError = null
+        requestKeyboardFocusInActiveDirectory(focusFirstItem = false)
+    }
+
+    fun submitPath(input: String) {
+        val path = if (input == displayedActivePath) {
+            activePath.withNavigationSeparators(pathHome)
+        } else {
+            resolveNavigationLocation(input, pathHome, mountedVolumes)
+        }
+        if (path == null) {
+            pathError = "Enter an absolute path or a path starting with ~ or Home"
+            return
+        }
+        val isFolder = fileSystemProvider.isDirectory(path)
+        val parent = if (isFolder) path else typedNavigationParent(path)
+        if (parent == null || (!isFolder && !fileSystemProvider.isDirectory(parent))) {
+            pathError = "Path is unavailable"
+            return
+        }
+
+        val ignoreCase = usesWindowsPaths(pathHome)
+        val existingIndex = state.columns.indices
+            .filter {
+                (state.columns[it] as? ColumnType.Directory)?.path?.withNavigationSeparators(pathHome)
+                    .equals(parent, ignoreCase = ignoreCase)
+            }
+            .maxByOrNull { navigationColumnIdentityForColumn(state, it)?.treeId == focusedTreeId }
+        val directoryPath = existingIndex?.let { state.columns[it].path } ?: parent
+        if (existingIndex == null || !isFolder) directoryListingCache.invalidate(directoryPath)
+        var nextState = when {
+            existingIndex == null -> {
+                val data = loadColumnWithSavedSort(directoryPath, directoryListingCache, settings.directorySortPreferences)
+                replaceLastNavigationTreeRoot(state, ColumnType.Directory(data))
+            }
+            !isFolder -> refreshNavigationTreeDirectories(state, setOf(directoryPath), directoryListingCache::listFiles)
+            else -> state
+        }
+        val index = existingIndex ?: nextState.columns.lastIndex
+        val identity = navigationColumnIdentityForColumn(nextState, index) ?: return
+        val file = if (isFolder) null else {
+            val directory = nextState.columns[index] as ColumnType.Directory
+            directory.data.items.firstOrNull {
+                it.path.withNavigationSeparators(pathHome).equals(path, ignoreCase = ignoreCase)
+            }
+        }
+        if (!isFolder && file == null) {
+            pathError = "File is unavailable in this folder"
+            return
+        }
+        if (file != null) {
+            val transition = openNavigationItemTransition(
+                state = nextState,
+                sourceIdentity = identity,
+                itemPath = file.path,
+                fromKeyboard = false,
+                loadDirectory = {
+                    loadColumnWithSavedSort(it, directoryListingCache, settings.directorySortPreferences)
+                }
+            ) ?: return
+            nextState = transition.state
+        }
+
+        requestFinderState(nextState) {
+            pathDraft = null
+            pathError = null
+            clearFileSelection()
+            expandedPreviewIdentity = null
+            restoreFavoritesAfterPreview()
+            keyboardFolderPreviewTarget = null
+            keyboardFilePreviewTarget = null
+            keyboardStructuredPreviewTarget = null
+            suppressedDirectorySelectionPath = null
+            activateColumn(identity, directoryPath)
+            minimapScrollTarget = identity
+            requestedKeyboardFocusIdentity = identity
+            requestedKeyboardFocusFirstItem = false
+            pathReveal = file?.let { identity to it.path }
+            selectionAnchor = file?.let { SelectionAnchor(directoryPath, it.path) }
+        }
     }
     val openDirectoryPaths = state.columns
         .filterIsInstance<ColumnType.Directory>()
@@ -1060,6 +1382,215 @@ fun ColumnFinder(
         }
     }
 
+    fun createWorkspaceState(path: String): FinderState {
+        directoryListingCache.invalidate(path)
+        val rootColumn = ColumnType.Directory(
+            loadColumnWithSavedSort(path, directoryListingCache, settings.directorySortPreferences)
+        )
+        return FinderState(listOf(rootColumn), listOf(-1), state.terminalStates)
+    }
+
+    fun applyWorkspaceUiState(targetState: FinderState, targetSession: SessionState?) {
+        val availablePaths = targetState.columns
+            .filterIsInstance<ColumnType.Directory>()
+            .flatMapTo(mutableSetOf()) { directory -> directory.data.items.map { it.path } }
+        selectedFiles = targetSession?.selectedPaths.orEmpty().filter { it in availablePaths }.toSet()
+        selectionAnchor = targetSession?.selectionAnchor?.takeIf { anchor ->
+            targetState.columns.filterIsInstance<ColumnType.Directory>().any { directory ->
+                directory.data.path == anchor.directoryPath &&
+                    directory.data.items.any { item -> item.path == anchor.itemPath }
+            }
+        }
+        isActionBarVisible = selectedFiles.isNotEmpty()
+        selectedTargetColumnIdentity = null
+        sortBarVisibleColumnIdentity = null
+        imageToolBarVisibleColumnIdentity = null
+        textEditorToolBarVisibleColumnIdentity = null
+        val previewIndex = expandedPreviewColumnIndex(
+            state = targetState,
+            path = targetSession?.expandedPreviewPath,
+            treeId = targetSession?.expandedPreviewTreeId
+        )
+        expandedPreviewIdentity = previewIndex?.let { expandedPreviewIdentityForColumn(targetState, it) }
+        focusedTreeId = restoredActiveNavigationTreeId(
+            state = targetState,
+            savedTreeId = targetSession?.activeTreeId,
+            savedTreeIndex = targetSession?.activeTreeIndex,
+            savedDirectoryPath = targetSession?.activeDirectoryPath
+        )
+        initialDirectoryFocusRequested = false
+    }
+
+    fun captureWorkspaceSnapshot(): WorkspaceSnapshot {
+        return WorkspaceSnapshot(
+            state = state,
+            columnWidthOverrides = columnWidthOverrides,
+            selectedFiles = selectedFiles,
+            selectionAnchor = selectionAnchor,
+            isActionBarVisible = isActionBarVisible,
+            showSelectedFilesDialog = showSelectedFilesDialog,
+            selectionPanelBasePath = selectionPanelBasePath,
+            selectionPanelPendingPaths = selectionPanelPendingPaths,
+            selectionPanelItemPaths = selectionPanelItemPaths,
+            textEditorDrafts = textEditorDrafts,
+            audioPlaybackPositions = audioPlaybackPositions,
+            sortBarVisibleColumnIdentity = sortBarVisibleColumnIdentity,
+            imageToolBarVisibleColumnIdentity = imageToolBarVisibleColumnIdentity,
+            textEditorToolBarVisibleColumnIdentity = textEditorToolBarVisibleColumnIdentity,
+            expandedPreviewIdentity = expandedPreviewIdentity,
+            columnCollapseSnapshots = columnCollapseSnapshots,
+            selectedTargetColumnIdentity = selectedTargetColumnIdentity,
+            minimapScrollTarget = minimapScrollTarget,
+            requestedKeyboardFocusIdentity = requestedKeyboardFocusIdentity,
+            requestedKeyboardFocusFirstItem = requestedKeyboardFocusFirstItem,
+            requestedKeyboardFocusPreviewIdentity = requestedKeyboardFocusPreviewIdentity,
+            requestedKeyboardFocusReaderStage = requestedKeyboardFocusReaderStage,
+            focusedTreeId = focusedTreeId,
+            initialDirectoryFocusRequested = initialDirectoryFocusRequested,
+            suppressedDirectorySelectionPath = suppressedDirectorySelectionPath,
+            keyboardFolderPreviewTarget = keyboardFolderPreviewTarget,
+            keyboardFilePreviewTarget = keyboardFilePreviewTarget,
+            keyboardFolderPreviewData = keyboardFolderPreviewData,
+            keyboardFolderPreviewSortBarVisible = keyboardFolderPreviewSortBarVisible,
+            keyboardStructuredPreviewTarget = keyboardStructuredPreviewTarget,
+            requestedPreviewCloseScrollIdentity = requestedPreviewCloseScrollIdentity,
+            treeColumnCenters = treeColumnCenters,
+            activeTreeDrag = activeTreeDrag,
+            columnStripLeftInWindow = columnStripLeftInWindow,
+            columnStripRightInWindow = columnStripRightInWindow,
+            directoryScrollProgress = directoryScrollProgress,
+            directoryScrollControllers = directoryScrollControllers
+        )
+    }
+
+    fun applyWorkspaceSnapshot(snapshot: WorkspaceSnapshot) {
+        state = snapshot.state
+        columnWidthOverrides = snapshot.columnWidthOverrides
+        selectedFiles = snapshot.selectedFiles
+        selectionAnchor = snapshot.selectionAnchor
+        isActionBarVisible = snapshot.isActionBarVisible
+        showSelectedFilesDialog = snapshot.showSelectedFilesDialog
+        selectionPanelBasePath = snapshot.selectionPanelBasePath
+        selectionPanelPendingPaths = snapshot.selectionPanelPendingPaths
+        selectionPanelItemPaths = snapshot.selectionPanelItemPaths
+        textEditorDrafts = snapshot.textEditorDrafts
+        audioPlaybackPositions = snapshot.audioPlaybackPositions
+        sortBarVisibleColumnIdentity = snapshot.sortBarVisibleColumnIdentity
+        imageToolBarVisibleColumnIdentity = snapshot.imageToolBarVisibleColumnIdentity
+        textEditorToolBarVisibleColumnIdentity = snapshot.textEditorToolBarVisibleColumnIdentity
+        expandedPreviewIdentity = snapshot.expandedPreviewIdentity
+        columnCollapseSnapshots = snapshot.columnCollapseSnapshots
+        selectedTargetColumnIdentity = snapshot.selectedTargetColumnIdentity
+        minimapScrollTarget = snapshot.minimapScrollTarget
+        requestedKeyboardFocusIdentity = snapshot.requestedKeyboardFocusIdentity
+        requestedKeyboardFocusFirstItem = snapshot.requestedKeyboardFocusFirstItem
+        requestedKeyboardFocusPreviewIdentity = snapshot.requestedKeyboardFocusPreviewIdentity
+        requestedKeyboardFocusReaderStage = snapshot.requestedKeyboardFocusReaderStage
+        focusedTreeId = snapshot.focusedTreeId
+        initialDirectoryFocusRequested = snapshot.initialDirectoryFocusRequested
+        suppressedDirectorySelectionPath = snapshot.suppressedDirectorySelectionPath
+        keyboardFolderPreviewTarget = snapshot.keyboardFolderPreviewTarget
+        keyboardFilePreviewTarget = snapshot.keyboardFilePreviewTarget
+        keyboardFolderPreviewData = snapshot.keyboardFolderPreviewData
+        keyboardFolderPreviewSortBarVisible = snapshot.keyboardFolderPreviewSortBarVisible
+        keyboardStructuredPreviewTarget = snapshot.keyboardStructuredPreviewTarget
+        requestedPreviewCloseScrollIdentity = snapshot.requestedPreviewCloseScrollIdentity
+        treeColumnCenters = snapshot.treeColumnCenters
+        activeTreeDrag = snapshot.activeTreeDrag
+        columnStripLeftInWindow = snapshot.columnStripLeftInWindow
+        columnStripRightInWindow = snapshot.columnStripRightInWindow
+        directoryScrollProgress = snapshot.directoryScrollProgress
+        directoryScrollControllers = snapshot.directoryScrollControllers
+    }
+
+    fun restoreWorkspace(workspaceId: String) {
+        val snapshot = workspaceSnapshots[workspaceId]
+        if (snapshot != null) {
+            applyWorkspaceSnapshot(snapshot)
+            return
+        }
+        val targetSession = workspaceSessions[workspaceId]
+        val targetState = targetSession?.let { session ->
+            restoredFinderState(
+                lastSession = session,
+                fileSystemProvider = fileSystemProvider,
+                directoryListingCache = directoryListingCache,
+                settings = settings,
+                terminalStates = state.terminalStates
+            )
+        } ?: createWorkspaceState(activePath)
+        state = targetState
+        applyWorkspaceUiState(targetState, targetSession)
+        workspaceSnapshots = workspaceSnapshots + (workspaceId to captureWorkspaceSnapshot())
+    }
+
+    fun switchWorkspace(workspaceId: String) {
+        if (workspaceId == activeWorkspaceId) return
+        val targetWorkspace = workspaces.firstOrNull { it.id == workspaceId } ?: return
+        workspaceSnapshots = workspaceSnapshots + (activeWorkspaceId to captureWorkspaceSnapshot())
+        workspaceSessions = workspaceSessions + (activeWorkspaceId to latestSessionSnapshot.value)
+        persistWorkspaces(activeWorkspaceId)
+        activeWorkspaceId = workspaceId
+        restoreWorkspace(workspaceId)
+    }
+
+    fun addWorkspace() {
+        val workspaceId = "workspace_${getCurrentTimeMillis()}"
+        val nextState = createWorkspaceState(activePath)
+        workspaces = workspaces + WorkspaceState(
+            id = workspaceId,
+            name = "Workspace ${workspaces.size + 1}"
+        )
+        workspaceSessions = workspaceSessions + (workspaceId to null)
+        activeWorkspaceId = workspaceId
+        state = nextState
+        applyWorkspaceUiState(nextState, null)
+        workspaceSnapshots = workspaceSnapshots + (workspaceId to captureWorkspaceSnapshot())
+    }
+
+    fun removeWorkspace(workspaceId: String) {
+        if (workspaces.size <= 1) return
+        val index = workspaces.indexOfFirst { it.id == workspaceId }
+        if (index < 0) return
+        val nextWorkspaces = workspaces.toMutableList().apply { removeAt(index) }
+        workspaces = nextWorkspaces
+        workspaceSnapshots = workspaceSnapshots - workspaceId
+        workspaceSessions = workspaceSessions - workspaceId
+        if (workspaceId != activeWorkspaceId) {
+            persistWorkspaces(activeWorkspaceId)
+            return
+        }
+        val nextWorkspace = nextWorkspaces.getOrNull(index.coerceAtMost(nextWorkspaces.lastIndex)) ?: nextWorkspaces.first()
+        activeWorkspaceId = nextWorkspace.id
+        restoreWorkspace(nextWorkspace.id)
+        persistWorkspaces(nextWorkspace.id)
+    }
+
+    fun reorderWorkspace(workspaceId: String, targetIndex: Int) {
+        val currentIndex = workspaces.indexOfFirst { it.id == workspaceId }
+        if (currentIndex < 0) return
+        val reordered = workspaces.toMutableList()
+        val workspace = reordered.removeAt(currentIndex)
+        reordered.add(targetIndex.coerceIn(0, reordered.size), workspace)
+        workspaces = reordered
+        persistWorkspaces(activeWorkspaceId)
+    }
+
+    fun requestWorkspaceRename(workspaceId: String) {
+        val workspace = workspaces.firstOrNull { it.id == workspaceId } ?: return
+        workspaceNameDraft = TextFieldValue(workspace.name)
+        renamingWorkspaceId = workspaceId
+    }
+
+    fun confirmWorkspaceRename() {
+        val workspaceId = renamingWorkspaceId ?: return
+        val name = workspaceNameDraft.text.trim().ifEmpty { "Workspace" }
+        workspaces = workspaces.map { workspace ->
+            if (workspace.id == workspaceId) workspace.copy(name = name) else workspace
+        }
+        renamingWorkspaceId = null
+    }
+
     val handleFileShortcut: (FileKeyboardCommand) -> Unit = { command ->
         when (command) {
             FileKeyboardCommand.COPY, FileKeyboardCommand.CUT -> {
@@ -1108,7 +1639,19 @@ fun ColumnFinder(
     val clipboardManager = LocalClipboardManager.current
 
     MaterialTheme(colorScheme = currentTheme.toColorScheme()) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier.fillMaxSize().onPreviewKeyEvent { event ->
+                val hasPrimaryModifier = if (isMacOS()) event.isMetaPressed else event.isCtrlPressed
+                if (event.key != Key.G || !hasPrimaryModifier || !event.isShiftPressed || event.isAltPressed) {
+                    return@onPreviewKeyEvent false
+                }
+                if (!fileShortcutsEnabled || showSettingsDialog || showThemeDialog || editingThemeId != null) {
+                    return@onPreviewKeyEvent false
+                }
+                if (event.type == KeyEventType.KeyDown) editActivePath()
+                true
+            }
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1450,13 +1993,21 @@ fun ColumnFinder(
                     mountedVolumes = mountedVolumes,
                     collapsed = settings.favoritesCollapsed,
                     activePath = activePath,
+                    workspaces = workspaces,
+                    activeWorkspaceId = activeWorkspaceId,
                     isAvailable = fileSystemProvider::isDirectory,
                     onOpen = openDirectoryRoot,
+                    onOpenAsNewTree = { path -> openDirectory(path, true) },
                     onRemove = { path ->
                         persistSettings(settings.copy(
                             favoritePaths = com.github.gavr123456789.katana.data.toggleFavoritePaths(settings.favoritePaths, listOf(path))
                         ))
                     },
+                    onOpenWorkspace = { workspaceId -> switchWorkspace(workspaceId) },
+                    onRenameWorkspace = { workspaceId -> requestWorkspaceRename(workspaceId) },
+                    onAddWorkspace = { addWorkspace() },
+                    onRemoveWorkspace = { workspaceId -> removeWorkspace(workspaceId) },
+                    onReorderWorkspace = { workspaceId, targetIndex -> reorderWorkspace(workspaceId, targetIndex) },
                     onReorder = { path, targetIndex ->
                         val reordered = com.github.gavr123456789.katana.data.reorderFavoritePaths(settings.favoritePaths, path, targetIndex)
                         if (reordered != settings.favoritePaths) persistSettings(settings.copy(favoritePaths = reordered))
@@ -1483,7 +2034,7 @@ fun ColumnFinder(
                         column is ColumnType.VideoPreview ||
                         column is ColumnType.TextEditor ||
                         column is ColumnType.PdfPreview || column is ColumnType.EpubPreview ||
-                        column is ColumnType.SqlitePreview
+                        column is ColumnType.SqlitePreview || column is ColumnType.Terminal
                     return if (isWidePreview) {
                         (normalColumnWidth.value * 2.5f)
                             .coerceIn(MIN_COLUMN_WIDTH_DP, MAX_COLUMN_WIDTH_DP)
@@ -1585,6 +2136,8 @@ fun ColumnFinder(
                     minimapScrollTarget = null
                 }
 
+                val horizontalDecayAnimation = rememberSplineBasedDecay<Float>()
+                val horizontalWheelScalePx = with(density) { 10.dp.toPx() }
                 val basePreviewWidth = if (expandedColumnIndex in columns.indices) {
                     savedColumnWidth(expandedColumnIndex)
                 } else {
@@ -1757,6 +2310,30 @@ fun ColumnFinder(
                         modifier = Modifier
                             .fillMaxSize()
                             .horizontalScroll(scrollState, enabled = false)
+                            .pointerInput(scrollState, horizontalWheelScalePx) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        if (event.type != PointerEventType.Scroll) continue
+                                        val scrollDelta = event.changes.fold(Offset.Zero) { total, change ->
+                                            total + change.scrollDelta
+                                        }
+                                        val deltaX = scrollDelta.x * horizontalWheelScalePx
+                                        val deltaY = -scrollDelta.y * horizontalWheelScalePx
+                                        val isHorizontalWheel = kotlin.math.abs(deltaX) > 0.01f &&
+                                            kotlin.math.abs(deltaX) >= kotlin.math.abs(deltaY)
+                                        val wheelDelta = when {
+                                            isHorizontalWheel -> deltaX
+                                            deltaX == 0f && event.keyboardModifiers.isShiftPressed -> deltaY
+                                            else -> 0f
+                                        }
+                                        if (wheelDelta != 0f) {
+                                            scrollState.dispatchRawDelta(wheelDelta)
+                                            event.changes.forEach { it.consume() }
+                                        }
+                                    }
+                                }
+                            }
                             .padding(containerPadding)
                     ) {
                     val displayColumns = finderColumnPresentations(
@@ -2085,6 +2662,8 @@ fun ColumnFinder(
                                                     .getOrNull(location.columnIndex)
                                             } ?: -1,
                                             selectedFiles = selectedFiles,
+                                            revealItemPath = pathReveal?.takeIf { it.first == stableColumnIdentity }?.second,
+                                            onRevealItemConsumed = { pathReveal = null },
                                             isSelectionSuppressed = suppressedDirectorySelectionPath == column.data.path,
                                             isSortBarVisible = if (isFolderPreview) {
                                                 keyboardFolderPreviewSortBarVisible
@@ -2187,7 +2766,7 @@ fun ColumnFinder(
                                                 val preview = state.navigationTrees.getOrNull(location.treeIndex)
                                                     ?.columns
                                                     ?.getOrNull(location.columnIndex + 1)
-                                                val isReaderFile = isPdfFile(fileItem) || isEpubFile(fileItem)
+                                                val isReaderFile = isPdfFile(fileItem) || isEpubFile(fileItem) || FileTypeRegistry.isReaderDocument(fileItem.path)
                                                 if (isReaderFile && preview?.path == fileItem.path) {
                                                     requestedKeyboardFocusReaderStage = ReaderFocusStage.OUTLINE
                                                     requestedKeyboardFocusPreviewIdentity = navigationColumnIdentityForColumn(
@@ -2317,7 +2896,7 @@ fun ColumnFinder(
                                                     if (transition.shouldFocusOpenedPreview) {
                                                         requestedKeyboardFocusPreviewIdentity =
                                                             transition.openedColumnIdentity
-                                                        if (isPdfFile(transition.item) || isEpubFile(transition.item)) {
+                                                        if (isPdfFile(transition.item) || isEpubFile(transition.item) || FileTypeRegistry.isReaderDocument(transition.item.path)) {
                                                             requestedKeyboardFocusReaderStage = ReaderFocusStage.OUTLINE
                                                         }
                                                     }
@@ -2343,6 +2922,9 @@ fun ColumnFinder(
                                                     selectionAnchor = update.anchor
                                                     isActionBarVisible = selectedFiles.isNotEmpty()
                                                 }
+                                            },
+                                            onItemMiddleClick = { fileItem ->
+                                                if (fileItem.isDirectory) openDirectory(fileItem.path, true)
                                             },
                                             onItemRightClick = { fileItem ->
                                                 if (isFolderPreviewLoading) return@DirectoryColumn
@@ -2550,6 +3132,25 @@ fun ColumnFinder(
                                                     scrollState.animateScrollTo(newPosition.toInt())
                                                 }
                                             },
+                                            onDragHorizontally = { deltaX ->
+                                                scrollState.dispatchRawDelta(-deltaX)
+                                            },
+                                            onDragReleased = { pointerVelocity ->
+                                                val velocity = (-pointerVelocity).coerceIn(-12000f, 12000f)
+                                                if (kotlin.math.abs(velocity) > 500f) {
+                                                    coroutineScope.launch {
+                                                        var lastValue = 0f
+                                                        val state = AnimationState(initialValue = 0f, initialVelocity = velocity)
+                                                        state.animateDecay(horizontalDecayAnimation) {
+                                                            val delta = value - lastValue
+                                                            val consumed = scrollState.dispatchRawDelta(delta)
+                                                            lastValue = value
+                                                            if (kotlin.math.abs(delta - consumed) > 0.5f) cancelAnimation()
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            horizontalScrollOffset = { scrollState.value },
                                             onScrollProgressChange = { progress ->
                                                 scrollIndicatorKey.let { key ->
                                                     directoryScrollProgress = if (progress == null) {
@@ -2616,7 +3217,8 @@ fun ColumnFinder(
                                             onExpandClick = togglePreviewExpansion,
                                             onCloseRequest = closePreviewColumn,
                                             onDeleteRequest = { requestDeletePaths(listOf(column.path)) },
-                                            keyboardShortcutsEnabled = fileShortcutsEnabled
+                                            keyboardShortcutsEnabled = fileShortcutsEnabled,
+                                            readImageBytes = { imagePath -> fileSystemProvider.readBytes(imagePath) }
                                         )
                                     }
                                     is ColumnType.AudioPreview -> {
@@ -2634,6 +3236,11 @@ fun ColumnFinder(
                                             },
                                             onPlaybackPositionFinalized = { positionMs ->
                                                 finalizeMediaPlaybackPosition(column.path, positionMs, SavedColumnType.AUDIO)
+                                            },
+                                            autoNextEnabled = settings.audioAutoNextEnabled,
+                                            onToggleAutoNext = {
+                                                val next = !settings.audioAutoNextEnabled
+                                                persistSettings(settings.copy(audioAutoNextEnabled = next))
                                             },
                                             isTargetSelected = selectedTargetColumnIdentity == stableColumnIdentity,
                                             dimensions = dimensions,
@@ -2909,6 +3516,7 @@ fun ColumnFinder(
                                             path = column.path,
                                             fileName = column.fileName,
                                             readText = fileSystemProvider::readText,
+                                            writeText = fileSystemProvider::writeText,
                                             isExpanded = isExpandedColumn,
                                             isTargetSelected = selectedTargetColumnIdentity == stableColumnIdentity,
                                             dimensions = dimensions,
@@ -3111,17 +3719,33 @@ fun ColumnFinder(
                         .padding(start = dimensions.rowHorizontalPadding, end = dimensions.rowHorizontalPadding / 2),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = displayedActivePath,
-                        modifier = Modifier.weight(1f).clickable(onClickLabel = "Copy path") {
+                    NavigationPathField(
+                        displayedPath = displayedActivePath,
+                        draft = pathDraft,
+                        hasError = pathError != null,
+                        suggestions = pathSuggestions,
+                        focusRequest = pathFocusRequest,
+                        dimensions = dimensions,
+                        modifier = Modifier.weight(1f),
+                        onEdit = ::editActivePath,
+                        onDraftChange = {
+                            if (it.text != pathDraft?.text) pathError = null
+                            pathDraft = it
+                        },
+                        onSubmit = ::submitPath,
+                        onCancel = ::cancelPathEdit
+                    )
+                    if (pathDraft == null) {
+                        PreviewHeaderIconButton(
+                            tooltip = "Copy path",
+                            icon = Icons.Filled.ContentCopy,
+                            contentDescription = "Copy path",
+                            dimensions = dimensions
+                        ) {
                             clipboardManager.setText(AnnotatedString(displayedActivePath))
                             showSnackbar("Path copied to clipboard")
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = dimensions.headerTextSize),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                        }
+                    }
                     if (onRequestDirectoryAccess != null) {
                         PreviewHeaderIconButton(
                             tooltip = "Choose folder from Files",
@@ -3160,7 +3784,15 @@ fun ColumnFinder(
                         icon = Icons.Filled.Settings,
                         contentDescription = "Choose theme",
                         dimensions = dimensions,
-                        onClick = { showThemeDialog = true }
+                        onClick = { showSettingsDialog = true }
+                    )
+                }
+                pathError?.let { message ->
+                    Text(
+                        text = message,
+                        modifier = Modifier.padding(horizontal = dimensions.rowHorizontalPadding),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
                     )
                 }
 
@@ -3172,6 +3804,23 @@ fun ColumnFinder(
                 }
             }
             }
+            if (showSettingsDialog) {
+                SettingsDialog(
+                    themeLabel = currentTheme.label,
+                    matchNewColumnWidth = settings.matchNewColumnWidth,
+                    onThemeClick = {
+                        showSettingsDialog = false
+                        showThemeDialog = true
+                    },
+                    onMatchNewColumnWidthChange = { enabled ->
+                        if (settings.matchNewColumnWidth != enabled) {
+                            persistSettings(settings.copy(matchNewColumnWidth = enabled))
+                        }
+                    },
+                    onClose = { showSettingsDialog = false }
+                )
+            }
+
             if (showThemeDialog) {
                 ThemeListDialog(
                     themes = settings.themes,
@@ -3226,10 +3875,57 @@ fun ColumnFinder(
                 )
             }
 
+            renamingWorkspaceId?.let { workspaceId ->
+                WorkspaceRenameDialog(
+                    currentName = workspaceNameDraft,
+                    onNameChange = { nextName -> workspaceNameDraft = nextName },
+                    onConfirm = { confirmWorkspaceRename() },
+                    onDismiss = { renamingWorkspaceId = null }
+                )
+            }
+
             SnackbarHost(
                 hostState = snackbarHostState,
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
         }
     }
+}
+@Composable
+private fun WorkspaceRenameDialog(
+    currentName: TextFieldValue,
+    onNameChange: (TextFieldValue) -> Unit,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Rename workspace") },
+        text = {
+            TextField(
+                value = currentName,
+                onValueChange = onNameChange,
+                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+                singleLine = true
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                enabled = currentName.text.isNotBlank()
+            ) {
+                Text("OK")
+            }
+        },
+        dismissButton = {
+            Button(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
 }
