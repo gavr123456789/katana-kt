@@ -691,7 +691,6 @@ fun DirectoryColumn(
                 },
                 onHeaderClick = onHeaderClick,
                 onHeaderRightClick = onHeaderRightClick,
-                onHeaderMiddleClick = { onCopyColumn(NavigationTreeDuplicatePlacement.AfterSourceTree) },
                 onTreeDragChanged = onTreeDragChanged,
                 onCloseColumn = onCloseColumn,
                 onOpenTerminal = onOpenTerminal,

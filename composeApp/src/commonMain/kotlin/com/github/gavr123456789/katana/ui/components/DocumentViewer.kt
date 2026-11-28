@@ -33,6 +33,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import io.github.yuroyami.kitepdf.PdfDocument
+import io.github.yuroyami.kitepdf.core.KiteSearchOptions
 import io.github.yuroyami.kitepdf.compose.KiteDocLayout
 import io.github.yuroyami.kitepdf.compose.KiteDocView
 import io.github.yuroyami.kitepdf.compose.KiteDocViewColors
@@ -97,8 +98,8 @@ internal fun DocumentViewer(
         delay(250)
         val hits = withContext(Dispatchers.Default) {
             when (val document = state.document) {
-                is PdfDocument -> document.search(searchQuery).take(500).toList()
-                is EpubDocument -> document.search(searchQuery).take(500).toList()
+                is PdfDocument -> document.search(searchQuery, KiteSearchOptions(wholeWord = true, ignoreDiacritics = true)).take(500).toList()
+                is EpubDocument -> document.search(searchQuery, KiteSearchOptions(wholeWord = true, ignoreDiacritics = true)).take(500).toList()
                 else -> emptyList()
             }
         }

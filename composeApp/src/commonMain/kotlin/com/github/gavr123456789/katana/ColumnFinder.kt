@@ -93,6 +93,11 @@ private data class PendingDirtyEditorAction(
     val continueAction: () -> Unit
 )
 
+private enum class ScrollAxis {
+    Horizontal,
+    Vertical
+}
+
 private data class WorkspaceSnapshot(
     val state: FinderState,
     val columnWidthOverrides: Map<String, Float>,
@@ -552,6 +557,29 @@ fun ColumnFinder(
     val showSnackbar: (String) -> Unit = { message ->
         coroutineScope.launch { snackbarHostState.showSnackbar(message) }
     }
+
+    // label of the running long-running operation, null while idle
+    var ioTaskLabel by mutableStateOf<String?>(null)
+
+    fun launchIoTask(label: String, task: suspend () -> Unit): Boolean {
+        if (ioTaskLabel != null) {
+            showSnackbar("Operation already in progress")
+            return false
+        }
+        ioTaskLabel = label
+        coroutineScope.launch {
+            try {
+                task()
+            } catch (t: Throwable) {
+                if (t !is kotlinx.coroutines.CancellationException) {
+                    showSnackbar(t.message ?: "Operation failed")
+                }
+            } finally {
+                ioTaskLabel = null
+            }
+        }
+        return true
+    }
     val reportOperationResult: (FileOperationResult) -> Unit = { result ->
         val firstFailure = result.failures.firstOrNull()?.message
         val message = if (firstFailure == null) result.summary() else "${result.summary()}: $firstFailure"
@@ -1009,15 +1037,17 @@ fun ColumnFinder(
         if (result.successful > 0) syncStateAfterChange(result)
     }
 
-    val executeTransfer: (FileOperationPlan, ConflictPolicy) -> FileOperationResult = { plan, policy ->
-        val result = fileOperationService.execute(plan.copy(conflictPolicy = policy))
+    suspend fun executeTransfer(plan: FileOperationPlan, policy: ConflictPolicy): FileOperationResult {
+        val result = withContext(Dispatchers.IO) {
+            fileOperationService.execute(plan.copy(conflictPolicy = policy))
+        }
         reportOperationResult(result)
         syncStateAfterChange(result)
         if (showSelectedFilesDialog && result.successful > 0 && plan.operation == FileOperation.MOVE) {
             selectionPanelItemPaths = selectionPanelItemPaths - result.pathMappings.keys
         }
         clearFileSelection()
-        result
+        return result
     }
 
     val startTransfer: (FileOperation) -> Unit = { operation ->
@@ -1038,17 +1068,24 @@ fun ColumnFinder(
             if (targetDirectory == null) {
                 showSnackbar("Choose a destination column first")
             } else {
-                val plan = fileOperationService.plan(
-                    operation = operation,
-                    sources = selectedFiles.toList(),
-                    destinationDirectory = targetDirectory,
-                    conflictPolicy = ConflictPolicy.ASK
-                )
-                if (plan.conflicts.isNotEmpty()) {
-                    pendingClipboardPastePlan = null
-                    pendingConflictPlan = plan
+                val sources = selectedFiles.toList()
+                val label = (if (operation == FileOperation.COPY) "Copying" else "Moving") + " ${sources.size} item(s)"
+                launchIoTask(label) {
+                    val plan = withContext(Dispatchers.IO) {
+                        fileOperationService.plan(
+                            operation = operation,
+                            sources = sources,
+                            destinationDirectory = targetDirectory,
+                            conflictPolicy = ConflictPolicy.ASK
+                        )
+                    }
+                    if (plan.conflicts.isNotEmpty()) {
+                        pendingClipboardPastePlan = null
+                        pendingConflictPlan = plan
+                    } else {
+                        executeTransfer(plan, ConflictPolicy.ASK)
+                    }
                 }
-                else executeTransfer(plan, ConflictPolicy.ASK)
             }
         }
     }
@@ -1249,7 +1286,7 @@ fun ColumnFinder(
         )
     }
 
-    val executeClipboardTransfer: (FileOperationPlan, ConflictPolicy) -> Unit = { plan, policy ->
+    suspend fun performClipboardTransfer(plan: FileOperationPlan, policy: ConflictPolicy) {
         val result = executeTransfer(plan, policy)
         if (plan.operation == FileOperation.MOVE && result.pathMappings.isNotEmpty()) {
             val movedPaths = result.pathMappings.values.toSet()
@@ -1289,12 +1326,14 @@ fun ColumnFinder(
                     }
                 }
             requestDirtyEditorDecision(affectedDirtyEditors) {
-                coroutineScope.launch {
-                    val plan = fileOperationService.plan(
-                        operation = FileOperation.DELETE,
-                        sources = sources
-                    )
-                    val result = fileOperationService.execute(plan)
+                launchIoTask("Deleting ${sources.size} item(s)") {
+                    val result = withContext(Dispatchers.IO) {
+                        val plan = fileOperationService.plan(
+                            operation = FileOperation.DELETE,
+                            sources = sources
+                        )
+                        fileOperationService.execute(plan)
+                    }
                     reportAndSyncOperation(result)
                     if (showSelectedFilesDialog && result.successful > 0) {
                         selectionPanelItemPaths = selectionPanelItemPaths - sources.toSet()
@@ -1317,8 +1356,8 @@ fun ColumnFinder(
     val extractSelectedArchives: () -> Unit = {
         val sources = extractableSelectedArchives
         if (sources.isNotEmpty()) {
-            coroutineScope.launch {
-                val result = withContext(Dispatchers.Default) {
+            launchIoTask("Extracting ${sources.size} archive(s)") {
+                val result = withContext(Dispatchers.IO) {
                     fileOperationService.extractArchives(sources)
                 }
                 reportAndSyncOperation(result)
@@ -1331,9 +1370,11 @@ fun ColumnFinder(
     val trashSelectionPanelPending: (Collection<String>) -> Unit = { paths ->
         val targets = paths.filter { it.isNotBlank() }.distinct()
         if (targets.isNotEmpty()) {
-            coroutineScope.launch {
-                val plan = fileOperationService.plan(FileOperation.DELETE, sources = targets)
-                val result = fileOperationService.execute(plan)
+            launchIoTask("Moving ${targets.size} item(s) to trash") {
+                val result = withContext(Dispatchers.IO) {
+                    val plan = fileOperationService.plan(FileOperation.DELETE, sources = targets)
+                    fileOperationService.execute(plan)
+                }
                 if (result.successful > 0) syncStateAfterChange(result)
             }
         }
@@ -1350,13 +1391,13 @@ fun ColumnFinder(
     val archiveSelectedFiles: () -> Unit = {
         val sources = topLevelFilePaths(selectedFiles.toList())
         if (sources.isNotEmpty()) {
-            coroutineScope.launch {
-                val destinationDirectory = if (showSelectedFilesDialog) {
-                    selectionPanelBasePath
-                } else {
-                    activePath
-                }
-                val result = withContext(Dispatchers.Default) {
+            val destinationDirectory = if (showSelectedFilesDialog) {
+                selectionPanelBasePath
+            } else {
+                activePath
+            }
+            launchIoTask("Archiving ${sources.size} item(s)") {
+                val result = withContext(Dispatchers.IO) {
                     fileOperationService.createArchive(sources, destinationDirectory)
                 }
                 reportAndSyncOperation(result)
@@ -1604,17 +1645,24 @@ fun ColumnFinder(
             FileKeyboardCommand.PASTE -> {
                 val mode = clipboardMode
                 if (clipboardFiles.isNotEmpty() && mode != null) {
-                    val plan = fileOperationService.plan(
-                        operation = if (mode == ClipboardMode.COPY) FileOperation.COPY else FileOperation.MOVE,
-                        sources = clipboardFiles,
-                        destinationDirectory = activePath,
-                        conflictPolicy = ConflictPolicy.ASK
-                    )
-                    if (plan.conflicts.isNotEmpty()) {
-                        pendingClipboardPastePlan = plan
-                        pendingConflictPlan = plan
-                    } else {
-                        executeClipboardTransfer(plan, ConflictPolicy.ASK)
+                    val sources = clipboardFiles
+                    val operation = if (mode == ClipboardMode.COPY) FileOperation.COPY else FileOperation.MOVE
+                    val noun = if (operation == FileOperation.COPY) "Copying" else "Moving"
+                    launchIoTask("$noun ${sources.size} item(s)") {
+                        val plan = withContext(Dispatchers.IO) {
+                            fileOperationService.plan(
+                                operation = operation,
+                                sources = sources,
+                                destinationDirectory = activePath,
+                                conflictPolicy = ConflictPolicy.ASK
+                            )
+                        }
+                        if (plan.conflicts.isNotEmpty()) {
+                            pendingClipboardPastePlan = plan
+                            pendingConflictPlan = plan
+                        } else {
+                            performClipboardTransfer(plan, ConflictPolicy.ASK)
+                        }
                     }
                 }
             }
@@ -1628,7 +1676,7 @@ fun ColumnFinder(
         }
     }
 
-    val fileShortcutsEnabled = !showRenameDialog &&
+    val fileShortcutsEnabled = ioTaskLabel == null && !showRenameDialog &&
         createDialogFolder == null &&
         !showTrashDialog &&
         pendingDirtyEditorAction == null &&
@@ -1720,28 +1768,36 @@ fun ColumnFinder(
                 onDismiss = clearFileSelection
             )
 
+            // loading strip that slides out from the action bar while a long operation runs
+            OperationProgressStrip(
+                label = ioTaskLabel.orEmpty(),
+                visible = ioTaskLabel != null
+            )
+
             // Rename Dialog
             if (showRenameDialog) {
                 RenameDialog(
                     currentPattern = renamePattern,
                     onPatternChange = { newPattern -> renamePattern = newPattern },
                     onConfirm = {
-                        coroutineScope.launch {
-                            // Perform rename operation
-                            val renameTargets = buildRenameTargets(
-                                paths = selectedFiles.toList(),
-                                pattern = renamePattern.text
-                            )
-
-                            val result = fileOperationService.rename(renameTargets)
+                        // Perform rename operation
+                        val renameTargets = buildRenameTargets(
+                            paths = selectedFiles.toList(),
+                            pattern = renamePattern.text
+                        )
+                        val started = launchIoTask("Renaming ${renameTargets.size} item(s)") {
+                            val result = withContext(Dispatchers.IO) {
+                                fileOperationService.rename(renameTargets)
+                            }
                             reportOperationResult(result)
-
                             syncStateAfterChange(result)
 
                             // Clear selection and hide dialogs
                             selectedFiles = setOf()
                             selectionAnchor = null
                             isActionBarVisible = false
+                        }
+                        if (started) {
                             showRenameDialog = false
                             renamePattern = TextFieldValue("")
                         }
@@ -1776,66 +1832,82 @@ fun ColumnFinder(
                             .firstNotNullOfOrNull { tree -> tree.columns.lastOrNull { it is ColumnType.Directory }?.path }
                             ?: fileSystemProvider.getUserHome()
                         val groupingSources = createFolderFromSelectionPaths
-                        val createParentDirectory = if (folder && groupingSources != null) {
+                        val grouping = folder && groupingSources != null
+                        val createParentDirectory = if (grouping) {
                             createFolderParentPath ?: targetDirectory
                         } else {
                             targetDirectory
                         }
-                        val result = if (folder) {
-                            fileOperationService.createDirectory(createParentDirectory, createItemName)
-                        } else {
-                            fileOperationService.createFile(createParentDirectory, createItemName)
-                        }
-                        reportOperationResult(result)
-                        if (result.successful > 0) {
-                            syncStateAfterChange(result)
-                            if (folder && groupingSources != null) {
-                                val createdFolderPath = result.pathMappings[""]
-                                if (createdFolderPath == null) {
-                                    showSnackbar("Could not locate the new folder")
+                        val itemName = createItemName
+                        val isSelectionGrouping = grouping && groupingSources != null
+                        val label = if (isSelectionGrouping) "Creating folder and moving items" else if (folder) "Creating folder" else "Creating file"
+                        val started = launchIoTask(label) {
+                            val result = withContext(Dispatchers.IO) {
+                                if (folder) {
+                                    fileOperationService.createDirectory(createParentDirectory, itemName)
                                 } else {
-                                    val initialPlan = fileOperationService.plan(
-                                        operation = FileOperation.MOVE,
-                                        sources = groupingSources,
-                                        destinationDirectory = createdFolderPath,
-                                        conflictPolicy = ConflictPolicy.ASK
-                                    )
-                                    val seenDestinations = mutableSetOf<String>()
-                                    val duplicateDestinations = linkedSetOf<String>()
-                                    val steps = initialPlan.steps.map { step ->
-                                        val destination = step.destination
-                                        if (destination != null && !seenDestinations.add(destination)) {
-                                            duplicateDestinations += destination
-                                            step.copy(conflict = true)
-                                        } else {
-                                            step
+                                    fileOperationService.createFile(createParentDirectory, itemName)
+                                }
+                            }
+                            reportOperationResult(result)
+                            if (result.successful > 0) {
+                                syncStateAfterChange(result)
+                                val sources = groupingSources
+                                if (folder && sources != null) {
+                                    val createdFolderPath = result.pathMappings[""]
+                                    if (createdFolderPath == null) {
+                                        showSnackbar("Could not locate the new folder")
+                                    } else {
+                                        val initialPlan = withContext(Dispatchers.IO) {
+                                            fileOperationService.plan(
+                                                operation = FileOperation.MOVE,
+                                                sources = sources,
+                                                destinationDirectory = createdFolderPath,
+                                                conflictPolicy = ConflictPolicy.ASK
+                                            )
                                         }
-                                    }
-                                    val plan = initialPlan.copy(
-                                        steps = steps,
-                                        conflicts = (initialPlan.conflicts + duplicateDestinations).distinct()
-                                    )
-                                    when {
-                                        plan.validationErrors.isNotEmpty() -> {
-                                            reportOperationResult(fileOperationService.execute(plan))
+                                        val seenDestinations = mutableSetOf<String>()
+                                        val duplicateDestinations = linkedSetOf<String>()
+                                        val steps = initialPlan.steps.map { step ->
+                                            val destination = step.destination
+                                            if (destination != null && !seenDestinations.add(destination)) {
+                                                duplicateDestinations += destination
+                                                step.copy(conflict = true)
+                                            } else {
+                                                step
+                                            }
                                         }
-                                        plan.conflicts.isNotEmpty() -> pendingConflictPlan = plan
-                                        else -> executeTransfer(plan, ConflictPolicy.ASK)
-                                    }
-                                    if (showSelectedFilesDialog && createdFolderPath != null) {
-                                        // keep grouping result selected inside the panel
-                                        selectedFiles = setOf(createdFolderPath)
-                                        selectionAnchor = SelectionAnchor(VIRTUAL_SELECTION_PATH, createdFolderPath)
-                                        selectionPanelItemPaths = selectionPanelItemPaths + createdFolderPath
-                                        isActionBarVisible = true
+                                        val plan = initialPlan.copy(
+                                            steps = steps,
+                                            conflicts = (initialPlan.conflicts + duplicateDestinations).distinct()
+                                        )
+                                        when {
+                                            plan.validationErrors.isNotEmpty() -> {
+                                                val forcedResult = withContext(Dispatchers.IO) {
+                                                    fileOperationService.execute(plan)
+                                                }
+                                                reportOperationResult(forcedResult)
+                                            }
+                                            plan.conflicts.isNotEmpty() -> pendingConflictPlan = plan
+                                            else -> executeTransfer(plan, ConflictPolicy.ASK)
+                                        }
+                                        if (showSelectedFilesDialog && createdFolderPath != null) {
+                                            // keep grouping result selected inside the panel
+                                            selectedFiles = setOf(createdFolderPath)
+                                            selectionAnchor = SelectionAnchor(VIRTUAL_SELECTION_PATH, createdFolderPath)
+                                            selectionPanelItemPaths = selectionPanelItemPaths + createdFolderPath
+                                            isActionBarVisible = true
+                                        }
                                     }
                                 }
                             }
                         }
-                        createDialogFolder = null
-                        createItemName = ""
-                        createFolderFromSelectionPaths = null
-                        createFolderParentPath = null
+                        if (started) {
+                            createDialogFolder = null
+                            createItemName = ""
+                            createFolderFromSelectionPaths = null
+                            createFolderParentPath = null
+                        }
                     }
                 )
             }
@@ -1844,16 +1916,22 @@ fun ColumnFinder(
                 TrashDialog(
                     listing = trashListing,
                     onRestore = { item ->
-                        val result = fileOperationService.restore(item.trashedPath, item.originalPath)
-                        val needsConflictChoice = result.failures.any {
-                            it.message.contains("Destination already exists")
-                        }
-                        if (needsConflictChoice) {
-                            pendingRestoreItem = item
-                        } else {
-                            reportOperationResult(result)
-                            if (result.successful > 0) syncStateAfterChange(result)
-                            trashListing = fileOperationService.listTrash()
+                        launchIoTask("Restoring item") {
+                            val result = withContext(Dispatchers.IO) {
+                                fileOperationService.restore(item.trashedPath, item.originalPath)
+                            }
+                            val needsConflictChoice = result.failures.any {
+                                it.message.contains("Destination already exists")
+                            }
+                            if (needsConflictChoice) {
+                                pendingRestoreItem = item
+                            } else {
+                                reportOperationResult(result)
+                                if (result.successful > 0) syncStateAfterChange(result)
+                                trashListing = withContext(Dispatchers.IO) {
+                                    fileOperationService.listTrash()
+                                }
+                            }
                         }
                     },
                     onDismiss = { showTrashDialog = false }
@@ -1958,21 +2036,32 @@ fun ColumnFinder(
                         pendingConflictPlan = null
                         pendingRestoreItem = null
                         if (plan != null) {
-                            if (pendingClipboardPastePlan == plan) {
-                                executeClipboardTransfer(plan, policy)
-                            } else {
-                                executeTransfer(plan, policy)
-                            }
+                            val wasPastePlan = pendingClipboardPastePlan == plan
                             pendingClipboardPastePlan = null
+                            val verb = if (plan.operation == FileOperation.COPY) "Copying" else "Moving"
+                            launchIoTask("$verb ${plan.steps.size} item(s)") {
+                                val result = executeTransfer(plan, policy)
+                                if (wasPastePlan && plan.operation == FileOperation.MOVE && result.pathMappings.isNotEmpty()) {
+                                    val movedPaths = result.pathMappings.values.toSet()
+                                    clipboardFiles = clipboardFiles.filterNot { it in movedPaths }
+                                    if (clipboardFiles.isEmpty()) clipboardMode = null
+                                }
+                            }
                         } else if (restoreItem != null) {
-                            val result = fileOperationService.restore(
-                                restoreItem.trashedPath,
-                                restoreItem.originalPath,
-                                policy
-                            )
-                            reportOperationResult(result)
-                            if (result.successful > 0) syncStateAfterChange(result)
-                            trashListing = fileOperationService.listTrash()
+                            launchIoTask("Restoring item") {
+                                val result = withContext(Dispatchers.IO) {
+                                    fileOperationService.restore(
+                                        restoreItem.trashedPath,
+                                        restoreItem.originalPath,
+                                        policy
+                                    )
+                                }
+                                reportOperationResult(result)
+                                if (result.successful > 0) syncStateAfterChange(result)
+                                trashListing = withContext(Dispatchers.IO) {
+                                    fileOperationService.listTrash()
+                                }
+                            }
                         }
                     },
                     onCancel = {
@@ -2312,23 +2401,56 @@ fun ColumnFinder(
                             .horizontalScroll(scrollState, enabled = false)
                             .pointerInput(scrollState, horizontalWheelScalePx) {
                                 awaitPointerEventScope {
+                                    var lockedAxis: ScrollAxis? = null
+                                    var lastScrollTimeMillis: Long? = null
                                     while (true) {
                                         val event = awaitPointerEvent(PointerEventPass.Initial)
-                                        if (event.type != PointerEventType.Scroll) continue
+                                        val eventTimeMillis = event.changes.firstOrNull()?.uptimeMillis
+                                        if (event.type != PointerEventType.Scroll) {
+                                            if (eventTimeMillis != null && lastScrollTimeMillis != null &&
+                                                eventTimeMillis - lastScrollTimeMillis > 150L
+                                            ) {
+                                                lockedAxis = null
+                                                lastScrollTimeMillis = null
+                                            }
+                                            continue
+                                        }
+                                        if (eventTimeMillis != null && lastScrollTimeMillis != null &&
+                                            eventTimeMillis - lastScrollTimeMillis > 150L
+                                        ) {
+                                            lockedAxis = null
+                                        }
+                                        lastScrollTimeMillis = eventTimeMillis
                                         val scrollDelta = event.changes.fold(Offset.Zero) { total, change ->
                                             total + change.scrollDelta
                                         }
                                         val deltaX = scrollDelta.x * horizontalWheelScalePx
                                         val deltaY = -scrollDelta.y * horizontalWheelScalePx
-                                        val isHorizontalWheel = kotlin.math.abs(deltaX) > 0.01f &&
-                                            kotlin.math.abs(deltaX) >= kotlin.math.abs(deltaY)
-                                        val wheelDelta = when {
-                                            isHorizontalWheel -> deltaX
-                                            deltaX == 0f && event.keyboardModifiers.isShiftPressed -> deltaY
-                                            else -> 0f
+                                        val absoluteDeltaX = kotlin.math.abs(deltaX)
+                                        val absoluteDeltaY = kotlin.math.abs(deltaY)
+                                        if (absoluteDeltaX <= 0.01f && absoluteDeltaY <= 0.01f) continue
+
+                                        if (lockedAxis == null) {
+                                            lockedAxis = if (
+                                                event.keyboardModifiers.isShiftPressed && absoluteDeltaX <= 0.01f
+                                            ) {
+                                                ScrollAxis.Horizontal
+                                            } else if (absoluteDeltaX >= absoluteDeltaY) {
+                                                ScrollAxis.Horizontal
+                                            } else {
+                                                ScrollAxis.Vertical
+                                            }
                                         }
-                                        if (wheelDelta != 0f) {
-                                            scrollState.dispatchRawDelta(wheelDelta)
+
+                                        if (lockedAxis == ScrollAxis.Horizontal) {
+                                            val wheelDelta = when {
+                                                absoluteDeltaX > 0.01f -> deltaX
+                                                event.keyboardModifiers.isShiftPressed -> deltaY
+                                                else -> 0f
+                                            }
+                                            if (wheelDelta != 0f) {
+                                                scrollState.dispatchRawDelta(wheelDelta)
+                                            }
                                             event.changes.forEach { it.consume() }
                                         }
                                     }
@@ -3775,8 +3897,10 @@ fun ColumnFinder(
                         contentDescription = "Open trash",
                         dimensions = dimensions,
                         onClick = {
-                        trashListing = fileOperationService.listTrash()
-                        showTrashDialog = true
+                        coroutineScope.launch {
+                            trashListing = withContext(Dispatchers.IO) { fileOperationService.listTrash() }
+                            showTrashDialog = true
+                        }
                         }
                         )
                         PreviewHeaderIconButton(

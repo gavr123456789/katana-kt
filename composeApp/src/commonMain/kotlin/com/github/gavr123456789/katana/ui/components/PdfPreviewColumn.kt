@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,6 +32,7 @@ import com.github.gavr123456789.katana.models.ReaderFocusStage
 import com.github.gavr123456789.katana.ui.UiDimensions
 import io.github.yuroyami.kitepdf.PdfDocument
 import io.github.yuroyami.kitepdf.core.KiteBookmark
+import io.github.yuroyami.kitepdf.core.KiteWarningListener
 import io.github.yuroyami.kitepdf.epub.EpubDocument
 import io.github.yuroyami.kitepdf.core.KiteDocument
 import com.github.gavr123456789.katana.utils.FileTypeRegistry
@@ -105,6 +107,8 @@ fun PdfPreviewColumn(
     var isSearchInputFocused by remember(path) { mutableStateOf(false) }
     val progressCallback = rememberUpdatedState(onMediaProgressChanged)
     var printError by remember(path) { mutableStateOf<String?>(null) }
+    var warnings by remember(path) { mutableStateOf<List<String>>(emptyList()) }
+    val warningsLock = remember(path) { Any() }
     val document = loadedDocument?.document
     // close the document only after it is no longer used
     DisposableEffect(document) {
@@ -165,6 +169,7 @@ fun PdfPreviewColumn(
 
     LaunchedEffect(path, fileSystemProvider) {
         loadedDocument = null
+        warnings = emptyList()
         loadedDocument = withContext(Dispatchers.Default) {
             runCatching {
                 val bytes = fileSystemProvider.readBytes(path)
@@ -178,6 +183,20 @@ fun PdfPreviewColumn(
                     "html", "htm" -> EpubDocument.openHtml(bytes)
                     "txt" -> EpubDocument.openText(bytes)
                     else -> PdfDocument.open(bytes)
+                }
+                // keep one-line messages from the engine, they fire from render workers
+                val listener = KiteWarningListener { warning ->
+                    val message = warning.message.trim().take(120)
+                    if (message.isEmpty()) return@KiteWarningListener
+                    synchronized(warningsLock) {
+                        if (message !in warnings && warnings.size < 5) {
+                            warnings = warnings + message
+                        }
+                    }
+                }
+                when (document) {
+                    is PdfDocument -> document.warnings = listener
+                    is EpubDocument -> document.warnings = listener
                 }
                 val initialBookmark = when {
                     progress?.epubChapter != null -> KiteBookmark.Flow(
@@ -331,6 +350,21 @@ fun PdfPreviewColumn(
                         Text(
                             text = printError ?: "",
                             color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(8.dp)
+                        )
+                    }
+                }
+                if (warnings.isNotEmpty()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    ) {
+                        Text(
+                            text = "warnings: ${warnings.joinToString(" | ")}",
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(8.dp)
                         )
                     }

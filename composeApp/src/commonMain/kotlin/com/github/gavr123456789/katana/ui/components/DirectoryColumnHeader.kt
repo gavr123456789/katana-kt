@@ -22,7 +22,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
-import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -42,7 +41,6 @@ internal fun DirectoryColumnHeader(
     onPointerFocusedPress: () -> Unit,
     onHeaderClick: () -> Unit,
     onHeaderRightClick: () -> Unit,
-    onHeaderMiddleClick: () -> Unit,
     onTreeDragChanged: (Int, Float, Boolean) -> Unit,
     onCloseColumn: () -> Unit,
     onOpenTerminal: () -> Unit,
@@ -69,10 +67,6 @@ internal fun DirectoryColumnHeader(
                                             focusRequester.requestFocus()
                                             onPointerFocusedPress()
                                             onHeaderRightClick()
-                                        } else if (event.buttons.isTertiaryPressed) {
-                                            focusRequester.requestFocus()
-                                            onPointerFocusedPress()
-                                            onHeaderMiddleClick()
                                         } else if (event.buttons.isPrimaryPressed) {
                                             downPosition = change?.position
                                             isDraggingTree = false
