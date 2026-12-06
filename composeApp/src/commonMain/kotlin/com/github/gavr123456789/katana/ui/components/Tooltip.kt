@@ -30,7 +30,7 @@ fun WithTooltip(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun rememberDelayedTooltipState(): TooltipState {
-    val tooltipState = rememberTooltipState()
+    val tooltipState = rememberTooltipState(isPersistent = true)
     return remember(tooltipState) {
         object : TooltipState by tooltipState {
             private var dismissGeneration = 0

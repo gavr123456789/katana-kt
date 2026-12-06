@@ -2,6 +2,7 @@ package com.github.gavr123456789.katana.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -30,6 +31,7 @@ import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import com.github.gavr123456789.katana.models.FileSystemItem
 import com.github.gavr123456789.katana.utils.getCurrentTimeMillis
 import com.github.gavr123456789.katana.utils.getFileIcon
@@ -77,6 +79,7 @@ fun FileItemRow(
         else -> MaterialTheme.colorScheme.onSurface
     }
     val valueLabel = fileItem.valueLabel
+    val applicationIcon = rememberApplicationIcon(fileItem)
     val sizeLabel = if (sizeBytes != null && sizeBytes > SIZE_LABEL_MIN_BYTES) {
         formatDirectoryItemSize(sizeBytes)
     } else {
@@ -165,19 +168,28 @@ fun FileItemRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             // icon indicator
-            Icon(
-                imageVector = getFileIcon(fileItem, isEmptyDirectory),
-                contentDescription = if (isEmptyDirectory) "Empty folder" else if (fileItem.isDirectory) "Folder" else "File",
-                modifier = Modifier.padding(end = 8.dp).size(dimensions.iconSize),
-                tint = when {
-                    isSelected && isKeyboardFocused -> MaterialTheme.colorScheme.onPrimaryContainer
-                    isKeyboardFocused -> MaterialTheme.colorScheme.onTertiaryContainer
-                    isMultiSelected -> MaterialTheme.colorScheme.onSecondaryContainer
-                    isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
-                    fileItem.isDirectory -> MaterialTheme.colorScheme.primary
-                    else -> MaterialTheme.colorScheme.onSurface
-                }
-            )
+            if (applicationIcon != null) {
+                Image(
+                    bitmap = applicationIcon,
+                    contentDescription = "Application",
+                    modifier = Modifier.padding(end = 8.dp).size(dimensions.iconSize),
+                    contentScale = ContentScale.Fit
+                )
+            } else {
+                Icon(
+                    imageVector = getFileIcon(fileItem, isEmptyDirectory),
+                    contentDescription = if (isEmptyDirectory) "Empty folder" else if (fileItem.isDirectory) "Folder" else "File",
+                    modifier = Modifier.padding(end = 8.dp).size(dimensions.iconSize),
+                    tint = when {
+                        isSelected && isKeyboardFocused -> MaterialTheme.colorScheme.onPrimaryContainer
+                        isKeyboardFocused -> MaterialTheme.colorScheme.onTertiaryContainer
+                        isMultiSelected -> MaterialTheme.colorScheme.onSecondaryContainer
+                        isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
+                        fileItem.isDirectory -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurface
+                    }
+                )
+            }
 
             // file name
             Text(

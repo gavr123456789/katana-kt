@@ -1416,10 +1416,14 @@ fun ColumnFinder(
         }
     }
 
-    val toggleSelectedFavorites: () -> Unit = {
-        val folders = selectedFiles.filter { fileSystemProvider.isDirectory(it) }
-        if (folders.size == selectedFiles.size && folders.isNotEmpty()) {
-            persistSettings(settings.copy(favoritePaths = com.github.gavr123456789.katana.data.toggleFavoritePaths(settings.favoritePaths, folders)))
+    val toggleActiveFavorite: () -> Unit = {
+        if (fileSystemProvider.isDirectory(activePath)) {
+            persistSettings(settings.copy(
+                favoritePaths = com.github.gavr123456789.katana.data.toggleFavoritePaths(
+                    settings.favoritePaths,
+                    listOf(activePath)
+                )
+            ))
         }
     }
 
@@ -1670,7 +1674,7 @@ fun ColumnFinder(
             FileKeyboardCommand.NEW_FILE -> { createDialogFolder = false; createItemName = "" }
             FileKeyboardCommand.NEW_FOLDER -> { createDialogFolder = true; createItemName = "" }
             FileKeyboardCommand.DELETE -> requestDeleteSelected()
-            FileKeyboardCommand.TOGGLE_FAVORITES -> if (selectedFiles.size <= 1) toggleSelectedFavorites()
+            FileKeyboardCommand.TOGGLE_FAVORITES -> toggleActiveFavorite()
             FileKeyboardCommand.ARCHIVE -> if (fileOperationService.supportsArchiveCreation) archiveSelectedFiles()
             FileKeyboardCommand.EXTRACT -> if (fileOperationService.supportsArchiveExtraction) extractSelectedArchives()
         }
@@ -1761,10 +1765,6 @@ fun ColumnFinder(
                 showExtract = fileOperationService.supportsArchiveExtraction &&
                     extractableSelectedArchives.isNotEmpty(),
                 onExtract = extractSelectedArchives,
-                canToggleFavorites = selectedFiles.isNotEmpty() && selectedFiles.all { fileSystemProvider.isDirectory(it) },
-                allSelectedAreFavorites = selectedFiles.isNotEmpty() &&
-                    selectedFiles.all { fileSystemProvider.isDirectory(it) && it in settings.favoritePaths },
-                onToggleFavorites = toggleSelectedFavorites,
                 onDismiss = clearFileSelection
             )
 
@@ -2097,6 +2097,7 @@ fun ColumnFinder(
                     onAddWorkspace = { addWorkspace() },
                     onRemoveWorkspace = { workspaceId -> removeWorkspace(workspaceId) },
                     onReorderWorkspace = { workspaceId, targetIndex -> reorderWorkspace(workspaceId, targetIndex) },
+                    onToggleActiveFavorite = toggleActiveFavorite,
                     onReorder = { path, targetIndex ->
                         val reordered = com.github.gavr123456789.katana.data.reorderFavoritePaths(settings.favoritePaths, path, targetIndex)
                         if (reordered != settings.favoritePaths) persistSettings(settings.copy(favoritePaths = reordered))
@@ -2801,7 +2802,7 @@ fun ColumnFinder(
                                                 openNativeTerminal(column.data.path)
                                             },
                                             onItemDoubleClick = { fileItem ->
-                                                if (!fileItem.isDirectory) {
+                                                if (isMacApplication(fileItem) || !fileItem.isDirectory) {
                                                     openFileInDefaultApp(fileItem.path)
                                                 }
                                             },

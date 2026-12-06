@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.unit.dp
+import com.github.gavr123456789.katana.isMacOS
 
 @Composable
 fun ActionBar(
@@ -30,9 +31,6 @@ fun ActionBar(
     onArchive: () -> Unit,
     showExtract: Boolean,
     onExtract: () -> Unit,
-    canToggleFavorites: Boolean,
-    allSelectedAreFavorites: Boolean,
-    onToggleFavorites: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val targetHeight = if (visible) 44.dp else 0.dp
@@ -82,40 +80,32 @@ fun ActionBar(
                     }
                 }
 
-                if (selectedCount <= 1) {
-                    VerticalDivider(modifier = Modifier.height(20.dp))
-                    ActionBarButton(
-                        if (allSelectedAreFavorites) Icons.Filled.Star else Icons.Filled.StarBorder,
-                        if (allSelectedAreFavorites) "Remove from favorites" else "Add to favorites",
-                        onToggleFavorites,
-                        enabled = canToggleFavorites
-                    )
-                }
-                ActionBarButton(Icons.Filled.ContentCopy, "Copy", onCopy)
+                ActionBarButton(Icons.Filled.ContentCopy, "Copy", shortcut("C"), onCopy)
                 VerticalDivider(modifier = Modifier.height(20.dp))
-                ActionBarButton(Icons.Filled.Edit, "Rename", onRename)
+                ActionBarButton(Icons.Filled.Edit, "Rename", "F2", onRename)
                 VerticalDivider(modifier = Modifier.height(20.dp))
-                ActionBarButton(Icons.Filled.DriveFileMove, "Move", onMove)
+                ActionBarButton(Icons.Filled.DriveFileMove, "Move", shortcut("X"), onMove)
                 VerticalDivider(modifier = Modifier.height(20.dp))
                 if (showCreateFolderFromSelection) {
                     ActionBarButton(
                         Icons.Filled.CreateNewFolder,
                         "Create folder from selection",
+                        shortcut("⇧N"),
                         onCreateFolderFromSelection
                     )
                     VerticalDivider(modifier = Modifier.height(20.dp))
                 }
                 if (showArchive) {
-                    ActionBarButton(Icons.Filled.Archive, "Archive files", onArchive)
+                    ActionBarButton(Icons.Filled.Archive, "Archive files", shortcut("⇧A"), onArchive)
                     VerticalDivider(modifier = Modifier.height(20.dp))
                 }
                 if (showExtract) {
-                    ActionBarButton(Icons.Filled.Unarchive, "Extract ZIP", onExtract)
+                    ActionBarButton(Icons.Filled.Unarchive, "Extract ZIP", shortcut("⇧U"), onExtract)
                     VerticalDivider(modifier = Modifier.height(20.dp))
                 }
-                ActionBarButton(Icons.Filled.Delete, "Delete", onDelete)
+                ActionBarButton(Icons.Filled.Delete, "Delete", if (isMacOS()) "⌫" else "Delete", onDelete)
                 VerticalDivider(modifier = Modifier.height(20.dp))
-                ActionBarButton(Icons.Filled.Close, "Close", onDismiss)
+                ActionBarButton(Icons.Filled.Close, "Close", "Esc", onDismiss)
             }
         }
     }
@@ -125,19 +115,24 @@ fun ActionBar(
 private fun ActionBarButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     description: String,
+    shortcut: String,
     onClick: () -> Unit,
     enabled: Boolean = true
 ) {
-    IconButton(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = Modifier.size(32.dp)
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = description,
-            modifier = Modifier.size(18.dp),
-            tint = MaterialTheme.colorScheme.onPrimaryContainer
-        )
+    WithTooltip("$description ($shortcut)") {
+        IconButton(
+            onClick = onClick,
+            enabled = enabled,
+            modifier = Modifier.size(32.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = description,
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+        }
     }
 }
+
+private fun shortcut(key: String): String = if (isMacOS()) "⌘$key" else "Ctrl+$key"

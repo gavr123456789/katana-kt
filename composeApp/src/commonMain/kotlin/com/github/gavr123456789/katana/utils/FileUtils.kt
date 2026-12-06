@@ -10,6 +10,7 @@ import com.github.gavr123456789.katana.models.FileSystemItem
 import com.github.gavr123456789.katana.models.FinderState
 import com.github.gavr123456789.katana.models.NavigationColumnIdentity
 import com.github.gavr123456789.katana.FileSystemProvider
+import com.github.gavr123456789.katana.isMacOS
 import com.github.gavr123456789.katana.models.SortOrder
 import com.github.gavr123456789.katana.models.SortType
 import com.github.gavr123456789.katana.models.columnStableKey
@@ -19,6 +20,9 @@ import com.github.gavr123456789.katana.models.navigationTreeColumnLocation
 
 // Function to get type group for sorting
 fun getTypeGroup(item: FileSystemItem): String = FileTypeRegistry.sortGroupForFileName(item.name, item.isDirectory)
+
+fun isMacApplication(item: FileSystemItem): Boolean =
+    isMacOS() && item.isDirectory && item.name.endsWith(".app", ignoreCase = true)
 
 // Function to check if file is an image (string overload)
 fun isImageFile(path: String): Boolean = FileTypeRegistry.categoryForPath(path) == FileCategory.IMAGE

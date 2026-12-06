@@ -52,7 +52,7 @@ object FileTypeRegistry {
     private val documentExtensions = setOf("txt", "md", "markdown", "doc", "docx", "odt", "rtf", "fb2")
 
     fun isReaderDocument(path: String): Boolean =
-        extension(path) in setOf("fb2", "mobi", "kf8", "html", "htm", "txt")
+        extension(path) in setOf("fb2", "mobi", "kf8", "html", "htm")
 
     private val imageIconExtensions = imagePreviewExtensions
     private val audioIconExtensions = audioPreviewExtensions

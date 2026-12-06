@@ -29,6 +29,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.isShiftPressed
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -59,6 +60,7 @@ fun ColumnResizeHandle(
     var handleHeightPx by remember(identity) { mutableFloatStateOf(0f) }
     var isResizing by remember(identity) { mutableStateOf(false) }
     var isThumbDragging by remember(identity) { mutableStateOf(false) }
+    var isMouseInsideHandle by remember(identity) { mutableStateOf(false) }
     val currentOnDragStart by rememberUpdatedState(onDragStart)
     val currentOnDragEnd by rememberUpdatedState(onDragEnd)
     val currentOnResize by rememberUpdatedState(onResize)
@@ -81,6 +83,16 @@ fun ColumnResizeHandle(
 
     Box(
         modifier = modifier
+            .pointerInput(identity) {
+                awaitPointerEventScope {
+                    while (true) {
+                        when (awaitPointerEvent().type) {
+                            PointerEventType.Enter -> isMouseInsideHandle = true
+                            PointerEventType.Exit -> isMouseInsideHandle = false
+                        }
+                    }
+                }
+            }
             .onSizeChanged { handleHeightPx = it.height.toFloat() }
     ) {
         Box(
@@ -137,7 +149,9 @@ fun ColumnResizeHandle(
         }
 
         if (currentScrollIndicator != null && trackHeightPx > 0f) {
-            val isThumbVisible = currentScrollIndicator?.isVisible == true || isThumbDragging
+            val isThumbVisible = currentScrollIndicator?.isVisible == true ||
+                isThumbDragging ||
+                isMouseInsideHandle
             AnimatedVisibility(
                 visible = isThumbVisible,
                 modifier = Modifier
