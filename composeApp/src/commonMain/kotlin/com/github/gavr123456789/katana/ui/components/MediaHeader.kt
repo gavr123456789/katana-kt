@@ -32,7 +32,6 @@ internal fun MediaPreviewHeader(
     onToggleMute: () -> Unit,
     onVolumeChange: (Float) -> Unit,
     onSpeedChange: (Double) -> Unit,
-    showSubtitleDialog: Boolean,
     onSubtitleDialogOpen: () -> Unit,
     hasChapters: Boolean,
     showChapterPane: Boolean,

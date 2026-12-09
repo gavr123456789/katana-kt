@@ -1,45 +1,35 @@
 package com.github.gavr123456789.katana
 
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.animation.core.AnimationState
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDecay
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.NoteAdd
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.isShiftPressed
-import androidx.compose.ui.input.pointer.isTertiaryPressed
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
@@ -49,45 +39,52 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isShiftPressed
+import androidx.compose.ui.input.pointer.isTertiaryPressed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.launch
-import com.github.gavr123456789.katana.models.NavigationTreeDuplicatePlacement
+import com.github.gavr123456789.katana.data.DirectorySortPreference
+import com.github.gavr123456789.katana.data.KatanaDatabase
+import com.github.gavr123456789.katana.data.MediaProgress
+import com.github.gavr123456789.katana.data.SavedColumnType
+import com.github.gavr123456789.katana.data.SessionState
+import com.github.gavr123456789.katana.data.SettingsManager
+import com.github.gavr123456789.katana.data.WorkspaceState
+import com.github.gavr123456789.katana.data.applyDirectorySortPreference
+import com.github.gavr123456789.katana.data.remapFileOperationSettings
+import com.github.gavr123456789.katana.data.updateCollapsedDirectoryGroups
 import com.github.gavr123456789.katana.models.*
-import com.github.gavr123456789.katana.models.columnContextDirectoryPath
+import com.github.gavr123456789.katana.ui.ThemeDefinition
+import com.github.gavr123456789.katana.ui.ThemeEditorDialog
+import com.github.gavr123456789.katana.ui.ThemeListDialog
 import com.github.gavr123456789.katana.ui.components.*
 import com.github.gavr123456789.katana.ui.dialogs.ConflictResolutionDialog
 import com.github.gavr123456789.katana.ui.dialogs.FileCreationDialog
 import com.github.gavr123456789.katana.ui.dialogs.RenameDialog
 import com.github.gavr123456789.katana.ui.dialogs.SettingsDialog
 import com.github.gavr123456789.katana.ui.dialogs.TrashDialog
-import com.github.gavr123456789.katana.utils.*
-import com.github.gavr123456789.katana.data.KatanaDatabase
-import com.github.gavr123456789.katana.data.SettingsManager
-import com.github.gavr123456789.katana.data.DirectorySortPreference
-import com.github.gavr123456789.katana.data.applyDirectorySortPreference
-import com.github.gavr123456789.katana.data.remapFileOperationSettings
-import com.github.gavr123456789.katana.data.updateCollapsedDirectoryGroups
-import com.github.gavr123456789.katana.data.SessionState
-import com.github.gavr123456789.katana.data.WorkspaceState
-import com.github.gavr123456789.katana.data.SavedColumn
-import com.github.gavr123456789.katana.data.SavedColumnType
-import com.github.gavr123456789.katana.data.MediaProgress
-import com.github.gavr123456789.katana.ui.ThemeDefinition
-import com.github.gavr123456789.katana.ui.ThemeListDialog
-import com.github.gavr123456789.katana.ui.ThemeEditorDialog
-import com.github.gavr123456789.katana.ui.UiDimensions
 import com.github.gavr123456789.katana.ui.getDimensions
+import com.github.gavr123456789.katana.utils.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.time.Duration.Companion.milliseconds
 
 private data class PendingDirtyEditorAction(
     val paths: List<String>,
@@ -167,7 +164,7 @@ fun ColumnFinder(
     LaunchedEffect(fileSystemProvider) {
         while (true) {
             mountedVolumes = withContext(Dispatchers.Default) { fileSystemProvider.mountedVolumes() }
-            delay(3_000L)
+            delay(3_000L.milliseconds)
         }
     }
 
@@ -187,7 +184,6 @@ fun ColumnFinder(
     val activeSession = workspaceSessions[activeWorkspaceId]
     val sessionId = remember { activeSession?.id ?: "session_${getCurrentTimeMillis()}" }
     val parentId = remember { activeSession?.parentId }
-    val initialTerminalStates = remember { databaseState.terminalStates }
 
     var state by remember {
         mutableStateOf(restoredFinderState(
@@ -223,7 +219,7 @@ fun ColumnFinder(
         val availablePaths = state.columns
             .filterIsInstance<ColumnType.Directory>()
             .flatMapTo(mutableSetOf()) { directory -> directory.data.items.map { it.path } }
-        mutableStateOf<Set<String>>(activeSession?.selectedPaths.orEmpty().filter { it in availablePaths }.toSet())
+        mutableStateOf(activeSession?.selectedPaths.orEmpty().filter { it in availablePaths }.toSet())
     }
     var selectionAnchor by remember {
         val restoredAnchor = activeSession?.selectionAnchor?.takeIf { anchor ->
@@ -519,7 +515,7 @@ fun ColumnFinder(
 
     LaunchedEffect(mediaProgress) {
         if (mediaProgress.isNotEmpty()) {
-            delay(350)
+            delay(350.milliseconds)
             database.updateMediaProgress(mediaProgress)
         }
     }
@@ -537,7 +533,7 @@ fun ColumnFinder(
 
     LaunchedEffect(audiobookRecognition) {
         while (true) {
-            delay(BOOK_PROGRESS_FLUSH_INTERVAL_MS)
+            delay(BOOK_PROGRESS_FLUSH_INTERVAL_MS.milliseconds)
             flushBookProgress(audiobookRecognition.filterValues { it }.keys)
         }
     }
@@ -560,7 +556,7 @@ fun ColumnFinder(
     }
 
     // label of the running long-running operation, null while idle
-    var ioTaskLabel by mutableStateOf<String?>(null)
+    var ioTaskLabel by remember { mutableStateOf<String?>(null) }
 
     fun launchIoTask(label: String, task: suspend () -> Unit): Boolean {
         if (ioTaskLabel != null) {
@@ -572,7 +568,10 @@ fun ColumnFinder(
             try {
                 task()
             } catch (t: Throwable) {
-                if (t !is kotlinx.coroutines.CancellationException) {
+                if (t is CancellationException) {
+                    ensureActive()
+                }
+                if (t !is CancellationException) {
                     showSnackbar(t.message ?: "Operation failed")
                 }
             } finally {
@@ -714,7 +713,7 @@ fun ColumnFinder(
         selectionAnchor,
         columnWidthOverrides
     ) {
-        delay(350)
+        delay(350.milliseconds)
         val sessionSnapshot = latestSessionSnapshot.value
         workspaceSessions = workspaceSessions + (activeWorkspaceId to sessionSnapshot)
         persistWorkspaces(activeWorkspaceId)
@@ -767,13 +766,13 @@ fun ColumnFinder(
         nextState.columns.forEachIndexed { index, column ->
             if (column !is ColumnType.Directory) return@forEachIndexed
             val identity = navigationColumnIdentityForColumn(nextState, index) ?: return@forEachIndexed
-            val key = navigationColumnWidthKey(identity) ?: return@forEachIndexed
+            val key = navigationColumnWidthKey(identity)
             if (nextOverrides.containsKey(key)) return@forEachIndexed
             val previousIndex = index - 1
             if (previousIndex < 0) return@forEachIndexed
             val previousIdentity = navigationColumnIdentityForColumn(nextState, previousIndex) ?: return@forEachIndexed
             if (previousIdentity.treeId != identity.treeId) return@forEachIndexed
-            val previousKey = navigationColumnWidthKey(previousIdentity) ?: return@forEachIndexed
+            val previousKey = navigationColumnWidthKey(previousIdentity)
             columnWidthOverrides[previousKey]?.let { previousWidth ->
                 nextOverrides = nextOverrides + (key to previousWidth)
             }
@@ -997,9 +996,6 @@ fun ColumnFinder(
                 ),
                 mappings
             )
-            val remapColumnIndex: (Int) -> Int = { oldIndex ->
-                oldToNewColumnIndices.getOrNull(oldIndex)?.takeIf { it >= 0 } ?: -1
-            }
             val remappedFinderState = state.copyWithNavigationTrees(
                 navigationTrees = remappedTrees.trees,
                 terminalStates = remappedPathState.terminalStates
@@ -1307,7 +1303,7 @@ fun ColumnFinder(
         }
         try {
             for (firstPath in changes) {
-                delay(80)
+                delay(80.milliseconds)
                 val changedPaths = linkedSetOf(firstPath)
                 while (true) {
                     val nextPath = changes.tryReceive().getOrNull() ?: break
@@ -1411,11 +1407,10 @@ fun ColumnFinder(
     }
 
     val extractSelectedArchives: () -> Unit = {
-        val sources = extractableSelectedArchives
-        if (sources.isNotEmpty()) {
-            launchIoTask("Extracting ${sources.size} archive(s)") {
+        if (extractableSelectedArchives.isNotEmpty()) {
+            launchIoTask("Extracting ${extractableSelectedArchives.size} archive(s)") {
                 val result = withContext(Dispatchers.IO) {
-                    fileOperationService.extractArchives(sources)
+                    fileOperationService.extractArchives(extractableSelectedArchives)
                 }
                 reportAndSyncOperation(result)
                 clearFileSelection()
@@ -1628,7 +1623,6 @@ fun ColumnFinder(
 
     fun switchWorkspace(workspaceId: String) {
         if (workspaceId == activeWorkspaceId) return
-        val targetWorkspace = workspaces.firstOrNull { it.id == workspaceId } ?: return
         workspaceSnapshots = workspaceSnapshots + (activeWorkspaceId to captureWorkspaceSnapshot())
         workspaceSessions = workspaceSessions + (activeWorkspaceId to latestSessionSnapshot.value)
         persistWorkspaces(activeWorkspaceId)
@@ -1930,8 +1924,7 @@ fun ColumnFinder(
                             targetDirectory
                         }
                         val itemName = createItemName
-                        val isSelectionGrouping = grouping && groupingSources != null
-                        val label = if (isSelectionGrouping) "Creating folder and moving items" else if (folder) "Creating folder" else "Creating file"
+                        val label = if (grouping) "Creating folder and moving items" else if (folder) "Creating folder" else "Creating file"
                         val started = launchIoTask(label) {
                             val result = withContext(Dispatchers.IO) {
                                 if (folder) {
@@ -1943,8 +1936,7 @@ fun ColumnFinder(
                             reportOperationResult(result)
                             if (result.successful > 0) {
                                 syncStateAfterChange(result)
-                                val sources = groupingSources
-                                if (folder && sources != null) {
+                                if (folder && groupingSources != null) {
                                     val createdFolderPath = result.pathMappings[""]
                                     if (createdFolderPath == null) {
                                         showSnackbar("Could not locate the new folder")
@@ -1952,7 +1944,7 @@ fun ColumnFinder(
                                         val initialPlan = withContext(Dispatchers.IO) {
                                             fileOperationService.plan(
                                                 operation = FileOperation.MOVE,
-                                                sources = sources,
+                                                sources = groupingSources,
                                                 destinationDirectory = createdFolderPath,
                                                 conflictPolicy = ConflictPolicy.ASK
                                             )
@@ -1982,7 +1974,7 @@ fun ColumnFinder(
                                             plan.conflicts.isNotEmpty() -> pendingConflictPlan = plan
                                             else -> executeTransfer(plan, ConflictPolicy.ASK)
                                         }
-                                        if (showSelectedFilesDialog && createdFolderPath != null) {
+                                        if (showSelectedFilesDialog) {
                                             // keep grouping result selected inside the panel
                                             selectedFiles = setOf(createdFolderPath)
                                             selectionAnchor = SelectionAnchor(VIRTUAL_SELECTION_PATH, createdFolderPath)
@@ -2059,11 +2051,10 @@ fun ColumnFinder(
                     confirmButton = {
                         TextButton(
                             onClick = {
-                                var saveFailed = false
+                                val saveFailed = false
                                 pendingAction.paths.forEach { path ->
                                     val draft = textEditorDrafts[path]
                                     if (draft?.isDirty == true && !saveTextEditorDraft(path, draft.text)) {
-                                        saveFailed = true
                                         return@TextButton
                                     }
                                 }
@@ -2295,7 +2286,7 @@ fun ColumnFinder(
                 }
 
                 fun expandedColumnScrollOffset(columnIndex: Int): Int {
-                    val startPx = with(density) { columnStartOffset(columnIndex).toFloat() }
+                    val startPx = columnStartOffset(columnIndex).toFloat()
                     val expandedPx = with(density) { expandedWidth.toPx() }
                     val viewportPx = with(density) { maxWidth.toPx() }
                     val edgePaddingPx = with(density) { containerPadding.toPx() }
@@ -2333,10 +2324,9 @@ fun ColumnFinder(
                 LaunchedEffect(columns.size, expandedColumnIndex, requestedPreviewCloseScrollIdentity) {
                     val hasNewColumns = columns.size > previousColumnCount
                     previousColumnCount = columns.size
-                    val focusColumn = requestedPreviewCloseScrollColumnIndex
                     when {
-                        focusColumn in columns.indices -> {
-                            scrollState.animateScrollTo(columnScrollOffset(focusColumn))
+                        requestedPreviewCloseScrollColumnIndex in columns.indices -> {
+                            scrollState.animateScrollTo(columnScrollOffset(requestedPreviewCloseScrollColumnIndex))
                             requestedPreviewCloseScrollIdentity = null
                         }
                         hasNewColumns -> {
@@ -2423,8 +2413,6 @@ fun ColumnFinder(
                         if (targetTreeIndex != null) {
                             val reordered = reorderNavigationTree(state, sourceTreeIndex, targetTreeIndex)
                             if (reordered != null) {
-                                fun remapColumnIndex(index: Int): Int =
-                                    if (index < 0) -1 else reordered.oldToNewColumnIndices.getOrElse(index) { -1 }
 
                                 requestFinderState(reordered.state)
                             }
@@ -2440,7 +2428,7 @@ fun ColumnFinder(
                         val pointerX = activeTreeDrag?.second ?: break
                         val viewportWidth = columnStripRightInWindow - columnStripLeftInWindow
                         if (viewportWidth <= 0f) {
-                            delay(16)
+                            delay(16.milliseconds)
                             continue
                         }
 
@@ -2458,7 +2446,7 @@ fun ColumnFinder(
                         }
 
                         if (direction == 0f) {
-                            delay(16)
+                            delay(16.milliseconds)
                             continue
                         }
 
@@ -2468,7 +2456,7 @@ fun ColumnFinder(
                             .toInt()
                             .coerceIn(0, scrollState.maxValue)
                         if (target == scrollState.value) {
-                            delay(16)
+                            delay(16.milliseconds)
                         } else {
                             scrollState.animateScrollTo(
                                 target,
@@ -2597,7 +2585,7 @@ fun ColumnFinder(
                             isFolderPreview -> keyboardFolderPreviewTarget?.sourceColumnIdentity?.let { identity ->
                                 "tree_${identity.treeId}_${columnStableKey(column)}"
                             } ?: "folder_peek_${columnIndex}_${column.path}"
-                            isFilePreview -> "file_peek_" + columnIndex
+                            isFilePreview -> "file_peek_$columnIndex"
                             isStructuredPreview -> keyboardStructuredPreviewTarget?.sourceColumnIdentity?.let { identity ->
                                 "tree_${identity.treeId}_${columnStableKey(column)}"
                             } ?: "structured_peek_${columnIndex}_${column.path}"
@@ -2617,9 +2605,8 @@ fun ColumnFinder(
                             }
                         }
                         val closePreviewColumn: () -> Unit = {
-                            val identity = stableColumnIdentity
-                            val transition = identity?.let { closeColumnAndFollowingDependents(state, it) }
-                            if (transition != null && identity != null) {
+                            val transition = stableColumnIdentity?.let { closeColumnAndFollowingDependents(state, it) }
+                            if (transition != null) {
                                 val nextState = transition.state
                                 val removedDirtyEditors = dirtyEditorPathsRemoved(
                                     currentEditorPaths = state.columns
@@ -2632,7 +2619,7 @@ fun ColumnFinder(
                                         .filterValues { it.isDirty }
                                         .keys
                                 )
-                                val directoryIdentity = previewDirectoryColumnIdentity(state, identity)
+                                val directoryIdentity = previewDirectoryColumnIdentity(state, stableColumnIdentity)
                                 requestDirtyEditorDecision(removedDirtyEditors) {
                                     val focusIdentity: NavigationColumnIdentity? = directoryIdentity?.let {
                                         target: NavigationColumnIdentity ->
@@ -2643,17 +2630,16 @@ fun ColumnFinder(
                                         requestedKeyboardFocusFirstItem = false
                                         requestedPreviewCloseScrollIdentity = focusIdentity
                                     }
-                                    mediaPlayback.discardPreview(activeWorkspaceId, identity)
+                                    mediaPlayback.discardPreview(activeWorkspaceId, stableColumnIdentity)
                                     applyFinderState(nextState)
                                 }
                             }
                         }
                         val navigateMedia: (String?) -> Unit = { targetPath ->
                             if (targetPath != null) {
-                                val identity = stableColumnIdentity
-                                val nextState = identity?.let { navigateMediaPreview(state, it, targetPath) }
-                                if (identity != null && nextState != null) {
-                                    val nextTree = nextState.navigationTrees.firstOrNull { it.id == identity.treeId }
+                                val nextState = stableColumnIdentity?.let { navigateMediaPreview(state, it, targetPath) }
+                                if (stableColumnIdentity != null && nextState != null) {
+                                    val nextTree = nextState.navigationTrees.firstOrNull { it.id == stableColumnIdentity.treeId }
                                     val nextPreview = nextTree?.columns?.firstOrNull { column ->
                                         column.path == targetPath &&
                                             (column is ColumnType.ImagePreview || column is ColumnType.AudioPreview || column is ColumnType.VideoPreview)
@@ -2661,11 +2647,11 @@ fun ColumnFinder(
                                     val nextPreviewIdentity = nextPreview?.let { column ->
                                         navigationColumnIdentityForKey(
                                             nextState,
-                                            identity.treeId,
+                                            stableColumnIdentity.treeId,
                                             columnStableKey(column)
                                         )
                                     }
-                                    if (expandedPreviewIdentity == identity) {
+                                    if (expandedPreviewIdentity == stableColumnIdentity) {
                                         if (nextPreview is ColumnType.ImagePreview && nextPreviewIdentity != null) {
                                             expandedPreviewIdentity = nextPreviewIdentity
                                         } else {
@@ -2674,7 +2660,7 @@ fun ColumnFinder(
                                         }
                                     }
                                     requestFinderState(nextState) {
-                                        mediaPlayback.discardPreview(activeWorkspaceId, identity)
+                                        mediaPlayback.discardPreview(activeWorkspaceId, stableColumnIdentity)
                                         requestedKeyboardFocusPreviewIdentity = nextPreviewIdentity
                                     }
                                 }
@@ -3197,11 +3183,10 @@ fun ColumnFinder(
                                                         }
                                                     }
                                                 } else {
-                                                    val identity = stableColumnIdentity
-                                                    selectedTargetColumnIdentity = if (selectedTargetColumnIdentity == identity) {
+                                                    selectedTargetColumnIdentity = if (selectedTargetColumnIdentity == stableColumnIdentity) {
                                                         null
                                                     } else {
-                                                        identity
+                                                        stableColumnIdentity
                                                     }
                                                 }
                                             },
@@ -3753,7 +3738,7 @@ fun ColumnFinder(
                                     }
                                     }
                                     if (canShowColumnResizeStrip) {
-                                        resizeHandleIdentity?.let { identity ->
+                                        resizeHandleIdentity.let { identity ->
                                             ColumnResizeHandle(
                                                 identity = identity,
                                                 modifier = Modifier
@@ -4007,8 +3992,7 @@ fun ColumnFinder(
                         showThemeDialog = false
                     },
                     onCreate = {
-                        val base = currentTheme
-                        val newTheme = base.copy(
+                        val newTheme = currentTheme.copy(
                             id = "custom_" + getCurrentTimeMillis(),
                             label = "New theme"
                         )
@@ -4046,7 +4030,7 @@ fun ColumnFinder(
                 )
             }
 
-            renamingWorkspaceId?.let { workspaceId ->
+            renamingWorkspaceId?.let {
                 WorkspaceRenameDialog(
                     currentName = workspaceNameDraft,
                     onNameChange = { nextName -> workspaceNameDraft = nextName },

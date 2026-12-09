@@ -62,7 +62,10 @@ import com.github.gavr123456789.katana.ui.UiDimensions
 import io.github.yuroyami.kiteplayer.PlaybackStatus
 import io.github.yuroyami.kiteplayer.compose.KitePlayerVideo
 import io.github.yuroyami.kiteplayer.compose.KiteRenderPath
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlin.time.Duration.Companion.milliseconds
 
 @Composable
 internal fun KiteMediaPreviewColumn(
@@ -124,7 +127,11 @@ internal fun KiteMediaPreviewColumn(
     }
     val selectSubtitle: (TrackId?) -> Unit = { id ->
         coroutineScope.launch {
-            runCatching { player.selectTrack(TrackKind.Subtitle, id) }
+            runCatching { player.selectTrack(TrackKind.Subtitle, id) }.onFailure {
+                if (it is CancellationException) {
+                    ensureActive()
+                }
+            }
         }
     }
     val addExternalSubtitle: (String) -> Unit = { subtitlePath ->
@@ -133,6 +140,10 @@ internal fun KiteMediaPreviewColumn(
                 player.addExternalSubtitle(
                     SubtitleSource(uri = subtitlePath, selectImmediately = true)
                 )
+            }.onFailure {
+                if (it is CancellationException) {
+                    ensureActive()
+                }
             }
         }
     }
@@ -225,7 +236,7 @@ internal fun KiteMediaPreviewColumn(
     LaunchedEffect(path, hasVideo) {
         if (!hasVideo) return@LaunchedEffect
         while (true) {
-            delay(500)
+            delay(500.milliseconds)
             if (videoControlsVisible &&
                 getCurrentTimeMillis() - lastVideoPointerActivityMs >= 3_000L
             ) {
@@ -258,7 +269,6 @@ internal fun KiteMediaPreviewColumn(
                 onToggleMute = onToggleMute,
                 onVolumeChange = onVolumeChange,
                 onSpeedChange = onSpeedChange,
-                showSubtitleDialog = showSubtitleDialog,
                 onSubtitleDialogOpen = { showSubtitleDialog = true },
                 hasChapters = chapters.isNotEmpty(),
                 showChapterPane = showChapterPane,

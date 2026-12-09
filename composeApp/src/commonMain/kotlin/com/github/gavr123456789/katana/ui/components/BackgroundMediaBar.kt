@@ -41,6 +41,8 @@ import com.github.gavr123456789.katana.utils.MediaPreviewNeighbors
 import io.github.yuroyami.kiteplayer.PlaybackStatus
 import io.github.yuroyami.kiteplayer.SubtitleSource
 import io.github.yuroyami.kiteplayer.TrackKind
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 @Composable
@@ -242,13 +244,23 @@ private fun BackgroundMediaControls(
             mediaPath = path,
             fileSystemProvider = fileSystemProvider,
             onSelect = { id ->
-                scope.launch { runCatching { player.selectTrack(TrackKind.Subtitle, id) } }
+                scope.launch {
+                    runCatching { player.selectTrack(TrackKind.Subtitle, id) }.onFailure {
+                        if (it is CancellationException) {
+                            ensureActive()
+                        }
+                    }
+                }
                 showSubtitles = false
             },
             onPickExternal = { subtitlePath ->
                 scope.launch {
                     runCatching {
                         player.addExternalSubtitle(SubtitleSource(uri = subtitlePath, selectImmediately = true))
+                    }.onFailure {
+                        if (it is CancellationException) {
+                            ensureActive()
+                        }
                     }
                 }
                 showSubtitles = false

@@ -20,6 +20,7 @@ import io.github.yuroyami.kiteplayer.compose.rememberKitePlayer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -211,6 +212,9 @@ internal fun MaintainMediaPlayback(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
+            if (error is CancellationException) {
+                ensureActive()
+            }
             session.error = error.message ?: "Could not open media"
         } finally {
             session.isLoading = false
@@ -219,7 +223,7 @@ internal fun MaintainMediaPlayback(
 
     LaunchedEffect(session) {
         while (true) {
-            delay(200)
+            delay(200.milliseconds)
             if (session.isLoading || session.error != null) continue
             val status = player.state.value.status
             val positionMs = player.progress.value.position.inWholeMilliseconds
