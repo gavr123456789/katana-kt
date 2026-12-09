@@ -2,7 +2,9 @@ package com.github.gavr123456789.katana.ui.components
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronLeft
@@ -121,6 +123,7 @@ internal fun PreviewHeaderTextButton(
     active: Boolean = false,
     textStyle: TextStyle = MaterialTheme.typography.titleSmall,
     onSecondaryClick: (() -> Unit)? = null,
+    buttonWidth: Dp = dimensions.headerButtonSize,
     onClick: () -> Unit
 ) {
     WithTooltip(tooltip) {
@@ -128,7 +131,8 @@ internal fun PreviewHeaderTextButton(
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .size(dimensions.headerButtonSize)
+                .width(buttonWidth)
+                .height(dimensions.headerButtonSize)
                 .clip(CircleShape)
                 .then(
                     if (onSecondaryClick == null) Modifier

@@ -9,9 +9,8 @@ import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.unit.dp
 import com.github.gavr123456789.katana.ui.UiDimensions
 
 @Composable
@@ -83,21 +82,7 @@ internal fun MediaPreviewHeader(
                         onToggleMute = onToggleMute,
                         onVolumeChange = onVolumeChange
                     )
-                    val currentSpeedIndex = ((speed - 1.0) / 0.25).toInt().coerceIn(0, mediaSpeedSteps.lastIndex)
-                    PreviewHeaderTextButton(
-                        label = "${speed}x",
-                        tooltip = "Playback speed",
-                        dimensions = dimensions,
-                        textStyle = MaterialTheme.typography.titleSmall,
-                        onSecondaryClick = {
-                            val nextIndex = (currentSpeedIndex - 1 + mediaSpeedSteps.size) % mediaSpeedSteps.size
-                            onSpeedChange(mediaSpeedSteps[nextIndex])
-                        },
-                        onClick = {
-                            val nextIndex = (currentSpeedIndex + 1) % mediaSpeedSteps.size
-                            onSpeedChange(mediaSpeedSteps[nextIndex])
-                        }
-                    )
+                    MediaSpeedButton(speed, dimensions, onSpeedChange)
                     PreviewHeaderIconButton(
                         tooltip = "Subtitles",
                         icon = Icons.Filled.Subtitles,
@@ -122,4 +107,26 @@ internal fun MediaPreviewHeader(
                         onClick = onMetadataDialogOpen
                     )
             }
+}
+
+@Composable
+internal fun MediaSpeedButton(
+    speed: Double,
+    dimensions: UiDimensions,
+    onSpeedChange: (Double) -> Unit
+) {
+    val currentIndex = mediaSpeedSteps.indexOf(speed).coerceAtLeast(0)
+    PreviewHeaderTextButton(
+        label = "${speed}x",
+        tooltip = "Playback speed (right-click to slow down)",
+        dimensions = dimensions,
+        buttonWidth = 48.dp,
+        onSecondaryClick = {
+            val previousIndex = (currentIndex - 1 + mediaSpeedSteps.size) % mediaSpeedSteps.size
+            onSpeedChange(mediaSpeedSteps[previousIndex])
+        },
+        onClick = {
+            onSpeedChange(mediaSpeedSteps[(currentIndex + 1) % mediaSpeedSteps.size])
+        }
+    )
 }

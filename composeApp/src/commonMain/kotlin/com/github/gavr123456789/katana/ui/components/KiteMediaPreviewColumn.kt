@@ -1,6 +1,5 @@
 package com.github.gavr123456789.katana.ui.components
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,10 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -24,13 +20,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,26 +54,19 @@ import io.github.yuroyami.kiteplayer.TrackId
 import io.github.yuroyami.kiteplayer.TrackKind
 import kotlinx.coroutines.launch
 import com.github.gavr123456789.katana.FileSystemProvider
-import com.github.gavr123456789.katana.data.MediaProgress
+import com.github.gavr123456789.katana.MediaPlaybackSession
 import com.github.gavr123456789.katana.models.PreviewColumnKeyboardCommand
 import com.github.gavr123456789.katana.models.previewColumnKeyboardCommand
 import com.github.gavr123456789.katana.utils.getCurrentTimeMillis
 import com.github.gavr123456789.katana.ui.UiDimensions
-import io.github.yuroyami.kiteplayer.MediaItem
 import io.github.yuroyami.kiteplayer.PlaybackStatus
 import io.github.yuroyami.kiteplayer.compose.KitePlayerVideo
 import io.github.yuroyami.kiteplayer.compose.KiteRenderPath
-import io.github.yuroyami.kiteplayer.compose.rememberKitePlayer
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.async
-import kotlin.time.Duration.Companion.milliseconds
 
 @Composable
-fun KiteMediaPreviewColumn(
-    path: String,
-    fileName: String,
-    isVideo: Boolean,
+internal fun KiteMediaPreviewColumn(
+    session: MediaPlaybackSession,
     isExpanded: Boolean = false,
     fileSystemProvider: FileSystemProvider,
     isTargetSelected: Boolean,
@@ -99,38 +86,15 @@ fun KiteMediaPreviewColumn(
     onCloseRequest: () -> Unit,
     onDeleteRequest: () -> Unit,
     keyboardShortcutsEnabled: Boolean,
-    initialPlaybackPositionMs: Long = 0L,
-    savedMediaProgress: Map<String, MediaProgress> = emptyMap(),
-    onMediaProgressChanged: (String, MediaProgress) -> Unit = { _, _ -> },
-    onPlaybackPositionChanged: (Long) -> Unit = {},
-    onPlaybackPositionFinalized: (Long) -> Unit = onPlaybackPositionChanged,
     autoNextEnabled: Boolean = false,
     onToggleAutoNext: () -> Unit = {}
 ) {
-    val player = rememberKitePlayer()
+    val player = session.player ?: return
+    val (path, fileName, _, isVideo) = session.source
     val snapshot by player.state.collectAsState()
     val progress by player.progress.collectAsState()
     val focusRequester = remember(path) { FocusRequester() }
-    var isLoading by remember(path) { mutableStateOf(true) }
-    var isSeeking by remember(path) { mutableStateOf(false) }
-    var seekPositionMs by remember(path) { mutableStateOf(0f) }
-    var playbackError by remember(path) { mutableStateOf<String?>(null) }
-    var fileIdentity by remember(path) { mutableStateOf<String?>(null) }
-    var lastPersistedPositionMs by remember(path) {
-        mutableStateOf(initialPlaybackPositionMs.coerceAtLeast(0L))
-    }
-    val positionChangedCallback = rememberUpdatedState(onPlaybackPositionChanged)
-    val positionFinalizedCallback = rememberUpdatedState(onPlaybackPositionFinalized)
-    val mediaProgressCallback = rememberUpdatedState(onMediaProgressChanged)
-
-    val persistPosition: (Long) -> Unit = { positionMs ->
-        val safePositionMs = positionMs.coerceAtLeast(0L)
-        lastPersistedPositionMs = safePositionMs
-        positionChangedCallback.value(safePositionMs)
-        fileIdentity?.let { identity ->
-            mediaProgressCallback.value(identity, MediaProgress(audioPositionMs = safePositionMs))
-        }
-    }
+    var seekPositionMs by remember(path) { mutableStateOf<Long?>(null) }
 
     val coroutineScope = rememberCoroutineScope()
     val chapterFocusRequester = remember(path) { FocusRequester() }
@@ -155,9 +119,7 @@ fun KiteMediaPreviewColumn(
     }?.let { mediaChapterEntryId(it.index) }
     val onChapterClick: (PreviewEntry) -> Unit = { entry ->
         chapters.firstOrNull { mediaChapterEntryId(it.index) == entry.id }?.let { chapter ->
-            val targetMs = chapter.start.inWholeMilliseconds
-            player.requestSeek(targetMs.milliseconds)
-            persistPosition(targetMs)
+            session.seekTo(chapter.start.inWholeMilliseconds)
         }
     }
     val selectSubtitle: (TrackId?) -> Unit = { id ->
@@ -185,29 +147,6 @@ fun KiteMediaPreviewColumn(
     }
     val requestPreview = rememberMediaPreviewLoader(player, path, fileName)
 
-    val togglePlayback: () -> Unit = {
-        when (snapshot.status) {
-            PlaybackStatus.Playing, PlaybackStatus.Buffering -> player.pause()
-            else -> {
-                val duration = snapshot.duration
-                if (duration != null && progress.position >= duration) {
-                    player.requestSeek(0.milliseconds)
-                }
-                player.play()
-            }
-        }
-    }
-
-    val seekBy: (Long) -> Unit = { offsetMs ->
-        val duration = snapshot.duration
-        if (snapshot.seekable && duration != null) {
-            val target = (progress.position.inWholeMilliseconds + offsetMs)
-                .coerceIn(0L, duration.inWholeMilliseconds)
-            player.requestSeek(target.milliseconds)
-            persistPosition(target)
-        }
-    }
-
     val onPreviewKeyEvent: (KeyEvent) -> Boolean = { event ->
         if (event.type != KeyEventType.KeyDown || !keyboardShortcutsEnabled) {
             false
@@ -232,15 +171,15 @@ fun KiteMediaPreviewColumn(
                     true
                 }
                 PreviewColumnKeyboardCommand.SEEK_BACKWARD -> {
-                    seekBy(-5_000L)
+                    session.seekBy(-5_000L)
                     true
                 }
                 PreviewColumnKeyboardCommand.SEEK_FORWARD -> {
-                    seekBy(5_000L)
+                    session.seekBy(5_000L)
                     true
                 }
                 PreviewColumnKeyboardCommand.TOGGLE_PLAYBACK -> {
-                    togglePlayback()
+                    session.togglePlayback()
                     true
                 }
                 PreviewColumnKeyboardCommand.CLOSE -> {
@@ -256,6 +195,10 @@ fun KiteMediaPreviewColumn(
         }
     }
 
+    LaunchedEffect(path) {
+        focusRequester.requestFocus()
+    }
+
     LaunchedEffect(path, shouldRequestKeyboardFocus) {
         if (shouldRequestKeyboardFocus) {
             focusRequester.requestFocus()
@@ -263,77 +206,10 @@ fun KiteMediaPreviewColumn(
         }
     }
 
-    LaunchedEffect(path, player) {
-        isLoading = true
-        val identityDeferred = async(Dispatchers.Default) {
-            runCatching { fileSystemProvider.contentIdentity(path) }.getOrNull()
-        }
-        val identity = identityDeferred.await()
-        fileIdentity = identity
-        val savedPosition = identity?.let { savedMediaProgress[it]?.audioPositionMs }
-            ?: initialPlaybackPositionMs
-        val resumePositionMs = savedPosition.coerceAtLeast(0L)
-        val result = runCatching {
-            val currentStatus = player.state.value.status
-            if (currentStatus !in setOf(PlaybackStatus.Idle, PlaybackStatus.Ended, PlaybackStatus.Failed)) {
-                player.stop()
-            }
-            player.open(
-                MediaItem(
-                    uri = path,
-                    title = fileName,
-                    startPosition = if (resumePositionMs > 0L) resumePositionMs.milliseconds else null
-                )
-            )
-            player.setPreservePitch(true)
-            player.play()
-        }
-        playbackError = result.exceptionOrNull()?.message
-        isLoading = false
-        focusRequester.requestFocus()
-    }
-
-    LaunchedEffect(path, player) {
-        while (true) {
-            delay(200)
-            if (snapshot.status == PlaybackStatus.Ended) {
-                // do not keep the last second after playback finishes
-                persistPosition(0L)
-                continue
-            }
-            val positionMs = progress.position.inWholeMilliseconds
-            val isPlaying = snapshot.status.isActive
-            val deltaSinceSave = positionMs - lastPersistedPositionMs
-            if (positionMs != lastPersistedPositionMs &&
-                (!isPlaying || deltaSinceSave >= 1_000L)
-            ) {
-                persistPosition(positionMs)
-            }
-        }
-    }
-
-    LaunchedEffect(path, snapshot.status, autoNextEnabled) {
-        if (snapshot.status == PlaybackStatus.Ended) {
-            // a finished item starts fresh next time
-            persistPosition(0L)
-        }
+    LaunchedEffect(snapshot.status, autoNextEnabled, canNavigateNext) {
         if (!isVideo && autoNextEnabled && snapshot.status == PlaybackStatus.Ended && canNavigateNext) {
+            session.persistPosition(0L)
             onNavigateNext()
-        }
-    }
-
-    DisposableEffect(path) {
-        onDispose {
-            if (player.state.value.status == PlaybackStatus.Ended) {
-                persistPosition(0L)
-                positionFinalizedCallback.value(0L)
-            } else {
-                val finalPositionMs = player.progress.value.position.inWholeMilliseconds
-                if (finalPositionMs != lastPersistedPositionMs) {
-                    persistPosition(finalPositionMs)
-                }
-                positionFinalizedCallback.value(finalPositionMs)
-            }
         }
     }
 
@@ -419,7 +295,7 @@ fun KiteMediaPreviewColumn(
                     .pointerInput(hasVideo) {
                         detectTapGestures {
                             showVideoControls()
-                            togglePlayback()
+                            session.togglePlayback()
                         }
                     }
             ) {
@@ -431,25 +307,23 @@ fun KiteMediaPreviewColumn(
                             path = KiteRenderPath.ComposeCanvas
                         )
                         MediaControls(
-                            positionMs = if (isSeeking) seekPositionMs.toLong() else progress.position.inWholeMilliseconds,
+                            positionMs = seekPositionMs ?: progress.position.inWholeMilliseconds,
                             durationMs = snapshot.duration?.inWholeMilliseconds ?: 0L,
-                            isPlaying = snapshot.status == PlaybackStatus.Playing,
+                            isPlaying = snapshot.status.isActive,
                             enabled = snapshot.seekable && snapshot.duration != null,
                             dimensions = dimensions,
                             showHoverPreview = true,
                             requestPreview = requestPreview,
                             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
-                            onTogglePlayback = togglePlayback,
+                            onTogglePlayback = session::togglePlayback,
                             onSeekFraction = { fraction ->
                                 val durationMs = snapshot.duration?.inWholeMilliseconds ?: return@MediaControls
                                 val target = (durationMs * fraction.coerceIn(0f, 1f)).toLong()
-                                isSeeking = true
-                                seekPositionMs = target.toFloat()
-                                player.requestSeek(target.milliseconds)
-                                persistPosition(target)
+                                seekPositionMs = target
+                                session.seekTo(target)
                             },
                             onSeekFinished = {
-                                isSeeking = false
+                                seekPositionMs = null
                                 focusRequester.requestFocus()
                             },
                             onToggleFinished = focusRequester::requestFocus,
@@ -489,33 +363,31 @@ fun KiteMediaPreviewColumn(
                             }
                             Spacer(Modifier.height(20.dp))
                             Text(
-                                text = playbackError ?: if (isLoading) "Opening media…" else "Media preview",
+                                text = session.error ?: if (session.isLoading) "Opening media…" else "Media preview",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = if (playbackError != null) MaterialTheme.colorScheme.error
+                                color = if (session.error != null) MaterialTheme.colorScheme.error
                                 else MaterialTheme.colorScheme.onSurface,
                                 maxLines = 3
                             )
                         }
                         MediaControls(
-                            positionMs = if (isSeeking) seekPositionMs.toLong() else progress.position.inWholeMilliseconds,
+                            positionMs = seekPositionMs ?: progress.position.inWholeMilliseconds,
                             durationMs = snapshot.duration?.inWholeMilliseconds ?: 0L,
-                            isPlaying = snapshot.status == PlaybackStatus.Playing,
+                            isPlaying = snapshot.status.isActive,
                             enabled = snapshot.seekable && snapshot.duration != null,
                             dimensions = dimensions,
                             showHoverPreview = false,
                             requestPreview = null,
                             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
-                            onTogglePlayback = togglePlayback,
+                            onTogglePlayback = session::togglePlayback,
                             onSeekFraction = { fraction ->
                                 val durationMs = snapshot.duration?.inWholeMilliseconds ?: return@MediaControls
                                 val target = (durationMs * fraction.coerceIn(0f, 1f)).toLong()
-                                isSeeking = true
-                                seekPositionMs = target.toFloat()
-                                player.requestSeek(target.milliseconds)
-                                persistPosition(target)
+                                seekPositionMs = target
+                                session.seekTo(target)
                             },
                             onSeekFinished = {
-                                isSeeking = false
+                                seekPositionMs = null
                                 focusRequester.requestFocus()
                             },
                             onToggleFinished = focusRequester::requestFocus

@@ -40,6 +40,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.github.gavr123456789.katana.ui.UiDimensions
@@ -66,7 +67,6 @@ internal fun MediaControls(
     showHoverPreview: Boolean = false,
     requestPreview: (suspend (Long) -> MediaPreviewFrame?)? = null
 ) {
-    val positionColor = MaterialTheme.colorScheme.primary
     var hoverFraction by remember { mutableStateOf<Float?>(null) }
     var hoverPreview by remember { mutableStateOf<MediaPreviewFrame?>(null) }
     val hoverPositionMs = hoverFraction?.let { fraction ->
@@ -126,49 +126,82 @@ internal fun MediaControls(
                 }
             }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            PreviewHeaderIconButton(
-                tooltip = if (isPlaying) "Pause" else "Play",
-                icon = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                contentDescription = if (isPlaying) "Pause" else "Play",
-                dimensions = dimensions,
-                iconSize = 26.dp,
-                buttonSize = 32.dp,
-                onClick = {
-                    onTogglePlayback()
-                    onToggleFinished()
-                }
-            )
-            Text(
-                text = formatMediaTime(positionMs),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            MediaSliderCanvas(
-                value = if (durationMs > 0) {
-                    (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
-                } else {
-                    0f
-                },
-                modifier = Modifier.weight(1f).height(16.dp),
-                enabled = enabled,
-                activeColor = positionColor,
-                inactiveColor = Color.White.copy(alpha = 0.28f),
-                onValueChange = { fraction -> onSeekFraction(fraction) },
-                onDragFinished = onSeekFinished,
-                onHoverFraction = { fraction -> hoverFraction = fraction }
-            )
-            Text(
-                text = formatMediaTime(durationMs),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        MediaTransportRow(
+            positionMs = positionMs,
+            durationMs = durationMs,
+            isPlaying = isPlaying,
+            enabled = enabled,
+            dimensions = dimensions,
+            playIconSize = 26.dp,
+            playButtonSize = 32.dp,
+            inactiveTrackColor = Color.White.copy(alpha = 0.28f),
+            onTogglePlayback = {
+                onTogglePlayback()
+                onToggleFinished()
+            },
+            onSeekFraction = onSeekFraction,
+            onSeekFinished = onSeekFinished,
+            onHoverFraction = { hoverFraction = it }
+        )
         }
-        }
+    }
+}
+
+@Composable
+internal fun MediaTransportRow(
+    positionMs: Long,
+    durationMs: Long,
+    isPlaying: Boolean,
+    enabled: Boolean,
+    dimensions: UiDimensions,
+    modifier: Modifier = Modifier,
+    playIconSize: Dp = dimensions.headerIconSize,
+    playButtonSize: Dp = dimensions.headerButtonSize,
+    inactiveTrackColor: Color? = null,
+    playbackEnabled: Boolean = true,
+    onTogglePlayback: () -> Unit,
+    onSeekFraction: (Float) -> Unit,
+    onSeekFinished: () -> Unit,
+    onHoverFraction: ((Float?) -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().then(modifier),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        PreviewHeaderIconButton(
+            tooltip = if (isPlaying) "Pause" else "Play",
+            icon = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+            contentDescription = if (isPlaying) "Pause" else "Play",
+            dimensions = dimensions,
+            iconSize = playIconSize,
+            buttonSize = playButtonSize,
+            enabled = playbackEnabled,
+            onClick = onTogglePlayback
+        )
+        Text(
+            text = formatMediaTime(positionMs),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        MediaSliderCanvas(
+            value = if (durationMs > 0) {
+                (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+            } else {
+                0f
+            },
+            modifier = Modifier.weight(1f).height(16.dp),
+            enabled = enabled,
+            inactiveColor = inactiveTrackColor,
+            onValueChange = onSeekFraction,
+            onDragFinished = onSeekFinished,
+            onHoverFraction = onHoverFraction
+        )
+        Text(
+            text = formatMediaTime(durationMs),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 

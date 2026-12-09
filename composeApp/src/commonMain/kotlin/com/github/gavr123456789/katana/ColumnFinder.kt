@@ -54,6 +54,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -892,9 +893,65 @@ fun ColumnFinder(
         }
     }
 
+    val mediaPlayback = remember { FinderMediaPlayback(updateMediaPlaybackPosition, recordMediaProgress) }
+    LaunchedEffect(activeWorkspaceId, state) {
+        mediaPlayback.updatePreviews(activeWorkspaceId, state)
+    }
+    for (session in mediaPlayback.sessions) {
+        key(session) {
+            MaintainMediaPlayback(
+                session = session,
+                fileSystemProvider = fileSystemProvider,
+                initialPlaybackPositionMs = audioPlaybackPositions[session.source.path] ?: 0L,
+                savedMediaProgress = mediaProgress,
+                onPlaybackPositionFinalized = { source, positionMs ->
+                    val savedType = if (source.isVideo) SavedColumnType.VIDEO else SavedColumnType.AUDIO
+                    finalizeMediaPlaybackPosition(source.path, positionMs, savedType)
+                }
+            )
+        }
+    }
+
+    val backgroundMedia = mediaPlayback.background
+    var footerHeight by remember { mutableIntStateOf(0) }
+    var backgroundDirectoryVersion by remember { mutableIntStateOf(0) }
+    val backgroundDirectoryPath = backgroundMedia?.source?.directoryPath
+    val backgroundDirectory by produceState<ColumnData?>(
+        initialValue = null,
+        backgroundDirectoryPath,
+        settings.directorySortPreferences,
+        backgroundDirectoryVersion
+    ) {
+        value = backgroundDirectoryPath?.let { path ->
+            withContext(Dispatchers.IO) {
+                applyDirectorySortPreference(
+                    ColumnData(path, fileSystemProvider.listFiles(path).filter { isAudioFile(it) || isVideoFile(it) }),
+                    settings.directorySortPreferences[path]
+                )
+            }
+        }
+    }
+    val backgroundMediaItems = backgroundDirectory
+        ?.takeIf { it.path == backgroundDirectoryPath }
+        ?.items.orEmpty()
+    val backgroundNeighbors = backgroundMedia?.let {
+        mediaPreviewNeighbors(backgroundMediaItems, it.source.path)
+    }
+    val toggleAudioAutoNext: () -> Unit = {
+        persistSettings(settings.copy(audioAutoNextEnabled = !settings.audioAutoNextEnabled))
+    }
+
     val syncStateAfterChange: (FileOperationResult?) -> Unit = { operationResult ->
         if (operationResult != null) recursiveDirectorySizeCache = emptyMap()
         operationResult?.let { result ->
+            val backgroundPath = mediaPlayback.background?.source?.directoryPath
+            if (backgroundPath != null && result.affectedDirectories.any {
+                    normalizeDirectoryListingPath(it) == normalizeDirectoryListingPath(backgroundPath)
+                }
+            ) {
+                backgroundDirectoryVersion++
+            }
+            mediaPlayback.applyFileOperation(result)
             directoryListingCache.invalidateMany(result.affectedDirectories)
             result.pathMappings.forEach { (sourcePath, destinationPath) ->
                 listOf(sourcePath, destinationPath)
@@ -1677,6 +1734,40 @@ fun ColumnFinder(
             FileKeyboardCommand.TOGGLE_FAVORITES -> toggleActiveFavorite()
             FileKeyboardCommand.ARCHIVE -> if (fileOperationService.supportsArchiveCreation) archiveSelectedFiles()
             FileKeyboardCommand.EXTRACT -> if (fileOperationService.supportsArchiveExtraction) extractSelectedArchives()
+        }
+    }
+
+    fun openBackgroundMediaInNewTree(session: MediaPlaybackSession) {
+        if (mediaPlayback.background !== session) return
+        val source = session.source
+        directoryListingCache.invalidate(source.directoryPath)
+        val root = ColumnType.Directory(
+            loadColumnWithSavedSort(source.directoryPath, directoryListingCache, settings.directorySortPreferences)
+        )
+        val withNewTree = appendNavigationTreeRoot(state, root)
+        val treeId = withNewTree.navigationTrees.last().id
+        val rootIdentity = NavigationColumnIdentity(treeId, columnStableKey(root))
+        val transition = openNavigationItemTransition(
+            state = withNewTree,
+            sourceIdentity = rootIdentity,
+            itemPath = source.path,
+            fromKeyboard = false,
+            loadDirectory = { path ->
+                loadColumnWithSavedSort(path, directoryListingCache, settings.directorySortPreferences)
+            }
+        )
+        val previewIdentity = transition?.openedColumnIdentity
+        if (transition == null || previewIdentity == null) {
+            showSnackbar("File is unavailable: ${source.fileName}")
+            return
+        }
+        requestFinderState(transition.state) {
+            expandedPreviewIdentity = null
+            restoreFavoritesAfterPreview()
+            clearFileSelection()
+            activateColumn(rootIdentity, source.directoryPath)
+            minimapScrollTarget = previewIdentity
+            requestedKeyboardFocusPreviewIdentity = previewIdentity
         }
     }
 
@@ -2552,6 +2643,7 @@ fun ColumnFinder(
                                         requestedKeyboardFocusFirstItem = false
                                         requestedPreviewCloseScrollIdentity = focusIdentity
                                     }
+                                    mediaPlayback.discardPreview(activeWorkspaceId, identity)
                                     applyFinderState(nextState)
                                 }
                             }
@@ -2582,6 +2674,7 @@ fun ColumnFinder(
                                         }
                                     }
                                     requestFinderState(nextState) {
+                                        mediaPlayback.discardPreview(activeWorkspaceId, identity)
                                         requestedKeyboardFocusPreviewIdentity = nextPreviewIdentity
                                     }
                                 }
@@ -3344,79 +3437,14 @@ fun ColumnFinder(
                                             readImageBytes = { imagePath -> fileSystemProvider.readBytes(imagePath) }
                                         )
                                     }
-                                    is ColumnType.AudioPreview -> {
-                                        KiteMediaPreviewColumn(
-                                            path = column.path,
-                                            fileName = column.fileName,
-                                            isVideo = false,
+                                    is ColumnType.AudioPreview, is ColumnType.VideoPreview -> {
+                                        val session = mediaPlayback.preview(activeWorkspaceId, stableColumnIdentity)
+                                        if (session != null) KiteMediaPreviewColumn(
+                                            session = session,
                                             isExpanded = isExpandedColumn,
                                             fileSystemProvider = fileSystemProvider,
-                                            initialPlaybackPositionMs = audioPlaybackPositions[column.path] ?: 0L,
-                                            savedMediaProgress = mediaProgress,
-                                            onMediaProgressChanged = recordMediaProgress,
-                                            onPlaybackPositionChanged = { positionMs ->
-                                                updateMediaPlaybackPosition(column.path, positionMs)
-                                            },
-                                            onPlaybackPositionFinalized = { positionMs ->
-                                                finalizeMediaPlaybackPosition(column.path, positionMs, SavedColumnType.AUDIO)
-                                            },
                                             autoNextEnabled = settings.audioAutoNextEnabled,
-                                            onToggleAutoNext = {
-                                                val next = !settings.audioAutoNextEnabled
-                                                persistSettings(settings.copy(audioAutoNextEnabled = next))
-                                            },
-                                            isTargetSelected = selectedTargetColumnIdentity == stableColumnIdentity,
-                                            dimensions = dimensions,
-                                            shape = columnShape,
-                                            treeIndex = treeIndex,
-                                            onTreeDragChanged = onTreeDragChanged,
-                                            canNavigatePrevious = mediaNavigation?.previousPath != null,
-                                            canNavigateNext = mediaNavigation?.nextPath != null,
-                                            onNavigatePrevious = { navigateMedia(mediaNavigation?.previousPath) },
-                                            onNavigateNext = { navigateMedia(mediaNavigation?.nextPath) },
-                                            shouldRequestKeyboardFocus = requestedKeyboardFocusPreviewIdentity ==
-                                                navigationColumnIdentityForColumn(state, columnIndex),
-                                            onKeyboardFocusRequestConsumed = {
-                                                if (requestedKeyboardFocusPreviewIdentity ==
-                                                    navigationColumnIdentityForColumn(state, columnIndex)
-                                                ) {
-                                                    requestedKeyboardFocusPreviewIdentity = null
-                                                }
-                                            },
-                                            onHeaderClick = {
-                                                selectedTargetColumnIdentity = if (selectedTargetColumnIdentity == stableColumnIdentity) {
-                                                    null
-                                                } else {
-                                                    stableColumnIdentity
-                                                }
-                                            },
-                                            onHeaderRightClick = {
-                                                stableColumnIdentity?.let { identity ->
-                                                    activateColumn(identity, getParentPath(column.path))
-                                                }
-                                            },
-                                            onExpandClick = togglePreviewExpansion,
-                                            onCloseRequest = closePreviewColumn,
-                                            onDeleteRequest = { requestDeletePaths(listOf(column.path)) },
-                                            keyboardShortcutsEnabled = fileShortcutsEnabled
-                                        )
-                                    }
-                                    is ColumnType.VideoPreview -> {
-                                        KiteMediaPreviewColumn(
-                                            path = column.path,
-                                            fileName = column.fileName,
-                                            isVideo = true,
-                                            isExpanded = isExpandedColumn,
-                                            fileSystemProvider = fileSystemProvider,
-                                            initialPlaybackPositionMs = audioPlaybackPositions[column.path] ?: 0L,
-                                            savedMediaProgress = mediaProgress,
-                                            onMediaProgressChanged = recordMediaProgress,
-                                            onPlaybackPositionChanged = { positionMs ->
-                                                updateMediaPlaybackPosition(column.path, positionMs)
-                                            },
-                                            onPlaybackPositionFinalized = { positionMs ->
-                                                finalizeMediaPlaybackPosition(column.path, positionMs, SavedColumnType.VIDEO)
-                                            },
+                                            onToggleAutoNext = toggleAudioAutoNext,
                                             isTargetSelected = selectedTargetColumnIdentity == stableColumnIdentity,
                                             dimensions = dimensions,
                                             shape = columnShape,
@@ -3820,10 +3848,28 @@ fun ColumnFinder(
             }
             }
             Surface(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().onSizeChanged { footerHeight = it.height },
                 color = MaterialTheme.colorScheme.surfaceVariant
             ) {
-                Column {
+                Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))) {
+                BackgroundMediaBar(
+                    session = backgroundMedia,
+                    neighbors = backgroundNeighbors,
+                    dimensions = dimensions,
+                    fileSystemProvider = fileSystemProvider,
+                    autoNextEnabled = settings.audioAutoNextEnabled,
+                    onToggleAutoNext = toggleAudioAutoNext,
+                    onNavigate = { session, path ->
+                        backgroundMediaItems.firstOrNull { it.path == path }?.let { item ->
+                            mediaPlayback.replaceBackground(
+                                session,
+                                MediaPlaybackSource(item.path, item.name, session.source.directoryPath, isVideoFile(item))
+                            )
+                        }
+                    },
+                    onStop = { mediaPlayback.replaceBackground(it) },
+                    onOpenInNewTree = ::openBackgroundMediaInNewTree
+                )
                 StateMinimap(
                     state = state,
                     activePath = activePath,
@@ -4012,6 +4058,7 @@ fun ColumnFinder(
             SnackbarHost(
                 hostState = snackbarHostState,
                 modifier = Modifier.align(Alignment.BottomCenter)
+                    .padding(bottom = with(LocalDensity.current) { footerHeight.toDp() })
             )
         }
     }
