@@ -2935,6 +2935,30 @@ fun ColumnFinder(
                                     Column(
                                         modifier = Modifier.fillMaxSize()
                                     ) {
+                                    val previewTargetSelected = selectedTargetColumnIdentity == stableColumnIdentity
+                                    val previewFocusIdentity = navigationColumnIdentityForColumn(state, columnIndex)
+                                    val previewFocusRequested = requestedKeyboardFocusPreviewIdentity == previewFocusIdentity
+                                    val togglePreviewTarget = {
+                                        selectedTargetColumnIdentity = if (previewTargetSelected) null else stableColumnIdentity
+                                    }
+                                    val activatePreviewColumn: () -> Unit = {
+                                        stableColumnIdentity?.let { identity ->
+                                            activateColumn(identity, getParentPath(column.path))
+                                        }
+                                    }
+                                    val deletePreviewColumn = { requestDeletePaths(listOf(column.path)) }
+                                    val consumePreviewFocus = {
+                                        if (requestedKeyboardFocusPreviewIdentity == previewFocusIdentity) {
+                                            requestedKeyboardFocusPreviewIdentity = null
+                                        }
+                                    }
+                                    val consumeReaderFocus = {
+                                        if (requestedKeyboardFocusPreviewIdentity == previewFocusIdentity) {
+                                            requestedKeyboardFocusPreviewIdentity = null
+                                            requestedKeyboardFocusReaderStage = null
+                                        }
+                                    }
+
                                     when (column) {
                                     is ColumnType.Directory -> {
                                         val loadDirectory: (String) -> ColumnData = { path ->
@@ -3007,6 +3031,47 @@ fun ColumnFinder(
                                                 if (target != null && transition != null) target to transition else null
                                             }
                                         }
+                                        fun applyItemSelection(
+                                            fileItem: FileSystemItem,
+                                            additive: Boolean,
+                                            rangeSelect: Boolean
+                                        ) {
+                                            if (isFolderPreviewLoading) return
+                                            val currentData = if (isFolderPreview) column.data else stableColumnLocation?.let { location ->
+                                                state.navigationTrees[location.treeIndex].columns
+                                                    .getOrNull(location.columnIndex) as? ColumnType.Directory
+                                            }?.data
+                                            if (currentData == null) return
+                                            val update = applySelectionGesture(
+                                                currentPaths = selectedFiles,
+                                                anchor = selectionAnchor,
+                                                directoryPath = currentData.path,
+                                                targetPath = fileItem.path,
+                                                orderedPaths = currentData.items.map { it.path },
+                                                additive = additive,
+                                                rangeSelect = rangeSelect
+                                            )
+                                            selectedFiles = update.selectedPaths
+                                            selectionAnchor = update.anchor
+                                            isActionBarVisible = selectedFiles.isNotEmpty()
+                                        }
+
+                                        fun copiedColumnWidths(
+                                            sourceTree: NavigationTreeState,
+                                            sourceColumnIndex: Int,
+                                            duplicate: NavigationTreeDuplicateTransition
+                                        ): Map<String, Float> = sourceTree.columns.withIndex().mapNotNull { (index, copiedColumn) ->
+                                            val width = columnWidthOverrides[
+                                                navigationColumnWidthKey(sourceTree.id, columnStableKey(copiedColumn))
+                                            ] ?: return@mapNotNull null
+                                            val nextTreeId = if (index <= sourceColumnIndex) {
+                                                duplicate.sourceTreeId
+                                            } else {
+                                                duplicate.duplicateTreeId
+                                            }
+                                            navigationColumnWidthKey(nextTreeId, columnStableKey(copiedColumn)) to width
+                                        }.toMap()
+
                                         DirectoryColumn(
                                             columnData = column.data,
                                             fileSystemProvider = fileSystemProvider,
@@ -3261,49 +3326,13 @@ fun ColumnFinder(
                                                 }
                                             },
                                             onItemSelectionClick = { fileItem, additive, rangeSelect ->
-                                                if (isFolderPreviewLoading) return@DirectoryColumn
-                                                val currentData = if (isFolderPreview) column.data else stableColumnLocation?.let { location ->
-                                                    state.navigationTrees[location.treeIndex].columns
-                                                        .getOrNull(location.columnIndex) as? ColumnType.Directory
-                                                }?.data
-                                                if (currentData != null) {
-                                                    val update = applySelectionGesture(
-                                                        currentPaths = selectedFiles,
-                                                        anchor = selectionAnchor,
-                                                        directoryPath = currentData.path,
-                                                        targetPath = fileItem.path,
-                                                        orderedPaths = currentData.items.map { it.path },
-                                                        additive = additive,
-                                                        rangeSelect = rangeSelect
-                                                    )
-                                                    selectedFiles = update.selectedPaths
-                                                    selectionAnchor = update.anchor
-                                                    isActionBarVisible = selectedFiles.isNotEmpty()
-                                                }
+                                                applyItemSelection(fileItem, additive, rangeSelect)
                                             },
                                             onItemMiddleClick = { fileItem ->
                                                 if (fileItem.isDirectory) openDirectory(fileItem.path, true)
                                             },
                                             onItemRightClick = { fileItem ->
-                                                if (isFolderPreviewLoading) return@DirectoryColumn
-                                                val currentData = if (isFolderPreview) column.data else stableColumnLocation?.let { location ->
-                                                    state.navigationTrees[location.treeIndex].columns
-                                                        .getOrNull(location.columnIndex) as? ColumnType.Directory
-                                                }?.data
-                                                if (currentData != null) {
-                                                    val update = applySelectionGesture(
-                                                        currentPaths = selectedFiles,
-                                                        anchor = selectionAnchor,
-                                                        directoryPath = currentData.path,
-                                                        targetPath = fileItem.path,
-                                                        orderedPaths = currentData.items.map { it.path },
-                                                        additive = true,
-                                                        rangeSelect = false
-                                                    )
-                                                    selectedFiles = update.selectedPaths
-                                                    selectionAnchor = update.anchor
-                                                    isActionBarVisible = selectedFiles.isNotEmpty()
-                                                }
+                                                applyItemSelection(fileItem, additive = true, rangeSelect = false)
                                             },
                                             onActivateDirectory = {
                                                 stableColumnIdentity?.let { identity ->
@@ -3371,17 +3400,11 @@ fun ColumnFinder(
                                                         identity,
                                                         placement
                                                     ) ?: return@DirectoryColumn
-                                                    val copiedWidths = sourceTree.columns.withIndex().mapNotNull { (index, copiedColumn) ->
-                                                        val width = columnWidthOverrides[
-                                                            navigationColumnWidthKey(sourceTree.id, columnStableKey(copiedColumn))
-                                                        ] ?: return@mapNotNull null
-                                                        val nextTreeId = if (index <= location.columnIndex) {
-                                                            duplicate.sourceTreeId
-                                                        } else {
-                                                            duplicate.duplicateTreeId
-                                                        }
-                                                        navigationColumnWidthKey(nextTreeId, columnStableKey(copiedColumn)) to width
-                                                    }.toMap()
+                                                    val copiedWidths = copiedColumnWidths(
+                                                        sourceTree,
+                                                        location.columnIndex,
+                                                        duplicate
+                                                    )
                                                     if (copiedWidths.isNotEmpty()) {
                                                         columnWidthOverrides = columnWidthOverrides + copiedWidths
                                                     }
@@ -3398,17 +3421,11 @@ fun ColumnFinder(
                                                     val sourceTree = state.navigationTrees[location.treeIndex]
                                                     val duplicate = duplicateNavigationTreeFromColumn(state, identity, placement)
                                                         ?: return@DirectoryColumn
-                                                    val copiedWidths = sourceTree.columns.withIndex().mapNotNull { (index, copiedColumn) ->
-                                                        val width = columnWidthOverrides[
-                                                            navigationColumnWidthKey(sourceTree.id, columnStableKey(copiedColumn))
-                                                        ] ?: return@mapNotNull null
-                                                        val nextTreeId = if (index <= location.columnIndex) {
-                                                            duplicate.sourceTreeId
-                                                        } else {
-                                                            duplicate.duplicateTreeId
-                                                        }
-                                                        navigationColumnWidthKey(nextTreeId, columnStableKey(copiedColumn)) to width
-                                                    }.toMap()
+                                                    val copiedWidths = copiedColumnWidths(
+                                                        sourceTree,
+                                                        location.columnIndex,
+                                                        duplicate
+                                                    )
                                                     if (copiedWidths.isNotEmpty()) {
                                                         columnWidthOverrides = columnWidthOverrides + copiedWidths
                                                     }
@@ -3539,18 +3556,12 @@ fun ColumnFinder(
                                             preloadImagePaths = mediaNavigation?.nextImagePaths.orEmpty(),
                                             isToolBarVisible = imageToolBarVisibleColumnIdentity == stableColumnIdentity,
                                             isExpanded = isExpandedColumn,
-                                            isTargetSelected = selectedTargetColumnIdentity == stableColumnIdentity,
+                                            isTargetSelected = previewTargetSelected,
                                             dimensions = dimensions,
                                             shape = columnShape,
                                             treeIndex = treeIndex,
                                             onTreeDragChanged = onTreeDragChanged,
-                                            onHeaderClick = {
-                                                selectedTargetColumnIdentity = if (selectedTargetColumnIdentity == stableColumnIdentity) {
-                                                    null
-                                                } else {
-                                                    stableColumnIdentity
-                                                }
-                                            },
+                                            onHeaderClick = togglePreviewTarget,
                                             onHeaderRightClick = {
                                                 stableColumnIdentity?.let { identity ->
                                                     val showToolbar = imageToolBarVisibleColumnIdentity != identity
@@ -3562,18 +3573,11 @@ fun ColumnFinder(
                                             canNavigateNext = mediaNavigation?.nextPath != null,
                                             onNavigatePrevious = { navigateMedia(mediaNavigation?.previousPath) },
                                             onNavigateNext = { navigateMedia(mediaNavigation?.nextPath) },
-                                            shouldRequestKeyboardFocus = requestedKeyboardFocusPreviewIdentity ==
-                                                navigationColumnIdentityForColumn(state, columnIndex),
-                                            onKeyboardFocusRequestConsumed = {
-                                                if (requestedKeyboardFocusPreviewIdentity ==
-                                                    navigationColumnIdentityForColumn(state, columnIndex)
-                                                ) {
-                                                    requestedKeyboardFocusPreviewIdentity = null
-                                                }
-                                            },
+                                            shouldRequestKeyboardFocus = previewFocusRequested,
+                                            onKeyboardFocusRequestConsumed = consumePreviewFocus,
                                             onExpandClick = togglePreviewExpansion,
                                             onCloseRequest = closePreviewColumn,
-                                            onDeleteRequest = { requestDeletePaths(listOf(column.path)) },
+                                            onDeleteRequest = deletePreviewColumn,
                                             keyboardShortcutsEnabled = fileShortcutsEnabled,
                                             readImageBytes = { imagePath -> fileSystemProvider.readBytes(imagePath) }
                                         )
@@ -3586,7 +3590,7 @@ fun ColumnFinder(
                                             fileSystemProvider = fileSystemProvider,
                                             autoNextEnabled = settings.audioAutoNextEnabled,
                                             onToggleAutoNext = toggleAudioAutoNext,
-                                            isTargetSelected = selectedTargetColumnIdentity == stableColumnIdentity,
+                                            isTargetSelected = previewTargetSelected,
                                             dimensions = dimensions,
                                             shape = columnShape,
                                             treeIndex = treeIndex,
@@ -3595,30 +3599,13 @@ fun ColumnFinder(
                                             canNavigateNext = mediaNavigation?.nextPath != null,
                                             onNavigatePrevious = { navigateMedia(mediaNavigation?.previousPath) },
                                             onNavigateNext = { navigateMedia(mediaNavigation?.nextPath) },
-                                            shouldRequestKeyboardFocus = requestedKeyboardFocusPreviewIdentity ==
-                                                navigationColumnIdentityForColumn(state, columnIndex),
-                                            onKeyboardFocusRequestConsumed = {
-                                                if (requestedKeyboardFocusPreviewIdentity ==
-                                                    navigationColumnIdentityForColumn(state, columnIndex)
-                                                ) {
-                                                    requestedKeyboardFocusPreviewIdentity = null
-                                                }
-                                            },
-                                            onHeaderClick = {
-                                                selectedTargetColumnIdentity = if (selectedTargetColumnIdentity == stableColumnIdentity) {
-                                                    null
-                                                } else {
-                                                    stableColumnIdentity
-                                                }
-                                            },
-                                            onHeaderRightClick = {
-                                                stableColumnIdentity?.let { identity ->
-                                                    activateColumn(identity, getParentPath(column.path))
-                                                }
-                                            },
+                                            shouldRequestKeyboardFocus = previewFocusRequested,
+                                            onKeyboardFocusRequestConsumed = consumePreviewFocus,
+                                            onHeaderClick = togglePreviewTarget,
+                                            onHeaderRightClick = activatePreviewColumn,
                                             onExpandClick = togglePreviewExpansion,
                                             onCloseRequest = closePreviewColumn,
-                                            onDeleteRequest = { requestDeletePaths(listOf(column.path)) },
+                                            onDeleteRequest = deletePreviewColumn,
                                             keyboardShortcutsEnabled = fileShortcutsEnabled
                                         )
                                     }
@@ -3650,83 +3637,24 @@ fun ColumnFinder(
                                             keyboardShortcutsEnabled = fileShortcutsEnabled
                                         )
                                     }
-                                    is ColumnType.EpubPreview -> {
+                                    is ColumnType.EpubPreview, is ColumnType.PdfPreview -> {
                                         PdfPreviewColumn(
                                             path = column.path,
-                                            fileName = column.fileName,
+                                            fileName = getFileName(column.path),
                                             fileSystemProvider = fileSystemProvider,
                                             isExpanded = isExpandedColumn,
-                                            isTargetSelected = selectedTargetColumnIdentity == stableColumnIdentity,
+                                            isTargetSelected = previewTargetSelected,
                                             dimensions = dimensions,
                                             shape = columnShape,
                                             treeIndex = treeIndex,
                                             onTreeDragChanged = onTreeDragChanged,
-                                            onHeaderClick = {
-                                                selectedTargetColumnIdentity =
-                                                    if (selectedTargetColumnIdentity == stableColumnIdentity) null
-                                                    else stableColumnIdentity
-                                            },
-                                            onHeaderRightClick = {
-                                                stableColumnIdentity?.let { identity ->
-                                                    activateColumn(identity, getParentPath(column.path))
-                                                }
-                                            },
+                                            onHeaderClick = togglePreviewTarget,
+                                            onHeaderRightClick = activatePreviewColumn,
                                             onExpandClick = togglePreviewExpansion,
                                             onCloseRequest = closePreviewColumn,
-                                            onDeleteRequest = { requestDeletePaths(listOf(column.path)) },
-                                            shouldRequestKeyboardFocus = requestedKeyboardFocusPreviewIdentity ==
-                                                navigationColumnIdentityForColumn(state, columnIndex),
-                                            onKeyboardFocusRequestConsumed = {
-                                                if (requestedKeyboardFocusPreviewIdentity ==
-                                                    navigationColumnIdentityForColumn(state, columnIndex)
-                                                ) {
-                                                    requestedKeyboardFocusPreviewIdentity = null
-                                                    requestedKeyboardFocusReaderStage = null
-                                                }
-                                            },
-                                            onKeyboardOutlineLeft = {
-                                                requestKeyboardFocusBeforeReader(columnIndex)
-                                            },
-                                            keyboardShortcutsEnabled = fileShortcutsEnabled,
-                                            keyboardFocusStage = requestedKeyboardFocusReaderStage,
-                                            savedMediaProgress = mediaProgress,
-                                            onMediaProgressChanged = recordMediaProgress
-                                        )
-                                    }
-                                    is ColumnType.PdfPreview -> {
-                                        PdfPreviewColumn(
-                                            path = column.path,
-                                            fileName = column.fileName,
-                                            fileSystemProvider = fileSystemProvider,
-                                            isExpanded = isExpandedColumn,
-                                            isTargetSelected = selectedTargetColumnIdentity == stableColumnIdentity,
-                                            dimensions = dimensions,
-                                            shape = columnShape,
-                                            treeIndex = treeIndex,
-                                            onTreeDragChanged = onTreeDragChanged,
-                                            onHeaderClick = {
-                                                selectedTargetColumnIdentity =
-                                                    if (selectedTargetColumnIdentity == stableColumnIdentity) null
-                                                    else stableColumnIdentity
-                                            },
-                                            onHeaderRightClick = {
-                                                stableColumnIdentity?.let { identity ->
-                                                    activateColumn(identity, getParentPath(column.path))
-                                                }
-                                            },
-                                            onExpandClick = togglePreviewExpansion,
-                                            onCloseRequest = closePreviewColumn,
-                                            onDeleteRequest = { requestDeletePaths(listOf(column.path)) },
-                                            shouldRequestKeyboardFocus = requestedKeyboardFocusPreviewIdentity ==
-                                                navigationColumnIdentityForColumn(state, columnIndex),
-                                            onKeyboardFocusRequestConsumed = {
-                                                if (requestedKeyboardFocusPreviewIdentity ==
-                                                    navigationColumnIdentityForColumn(state, columnIndex)
-                                                ) {
-                                                    requestedKeyboardFocusPreviewIdentity = null
-                                                    requestedKeyboardFocusReaderStage = null
-                                                }
-                                            },
+                                            onDeleteRequest = deletePreviewColumn,
+                                            shouldRequestKeyboardFocus = previewFocusRequested,
+                                            onKeyboardFocusRequestConsumed = consumeReaderFocus,
                                             onKeyboardOutlineLeft = {
                                                 requestKeyboardFocusBeforeReader(columnIndex)
                                             },
@@ -3741,33 +3669,18 @@ fun ColumnFinder(
                                             path = column.path,
                                             fileName = column.fileName,
                                             isExpanded = isExpandedColumn,
-                                            isTargetSelected = selectedTargetColumnIdentity == stableColumnIdentity,
+                                            isTargetSelected = previewTargetSelected,
                                             dimensions = dimensions,
                                             shape = columnShape,
                                             treeIndex = treeIndex,
                                             onTreeDragChanged = onTreeDragChanged,
-                                            onHeaderClick = {
-                                                selectedTargetColumnIdentity =
-                                                    if (selectedTargetColumnIdentity == stableColumnIdentity) null
-                                                    else stableColumnIdentity
-                                            },
-                                            onHeaderRightClick = {
-                                                stableColumnIdentity?.let { identity ->
-                                                    activateColumn(identity, getParentPath(column.path))
-                                                }
-                                            },
+                                            onHeaderClick = togglePreviewTarget,
+                                            onHeaderRightClick = activatePreviewColumn,
                                             onExpandClick = togglePreviewExpansion,
                                             onCloseRequest = closePreviewColumn,
-                                            onDeleteRequest = { requestDeletePaths(listOf(column.path)) },
-                                            shouldRequestKeyboardFocus = requestedKeyboardFocusPreviewIdentity ==
-                                                navigationColumnIdentityForColumn(state, columnIndex),
-                                            onKeyboardFocusRequestConsumed = {
-                                                if (requestedKeyboardFocusPreviewIdentity ==
-                                                    navigationColumnIdentityForColumn(state, columnIndex)
-                                                ) {
-                                                    requestedKeyboardFocusPreviewIdentity = null
-                                                }
-                                            },
+                                            onDeleteRequest = deletePreviewColumn,
+                                            shouldRequestKeyboardFocus = previewFocusRequested,
+                                            onKeyboardFocusRequestConsumed = consumePreviewFocus,
                                             keyboardShortcutsEnabled = fileShortcutsEnabled,
                                             isEditorTarget = column.path == activeSqlitePath,
                                             onEditorStateChanged = { newState ->
@@ -3810,18 +3723,12 @@ fun ColumnFinder(
                                             readText = fileSystemProvider::readText,
                                             writeText = fileSystemProvider::writeText,
                                             isExpanded = isExpandedColumn,
-                                            isTargetSelected = selectedTargetColumnIdentity == stableColumnIdentity,
+                                            isTargetSelected = previewTargetSelected,
                                             dimensions = dimensions,
                                             shape = columnShape,
                                             treeIndex = treeIndex,
                                             onTreeDragChanged = if (isStructuredPreview) ({ _, _, _ -> }) else onTreeDragChanged,
-                                            onHeaderClick = if (isStructuredPreview) ({}) else {
-                                                {
-                                                    selectedTargetColumnIdentity =
-                                                        if (selectedTargetColumnIdentity == stableColumnIdentity) null
-                                                        else stableColumnIdentity
-                                                }
-                                            },
+                                            onHeaderClick = if (isStructuredPreview) ({}) else togglePreviewTarget,
                                             onHeaderRightClick = {},
                                             onExpandClick = if (isStructuredPreview) ({}) else togglePreviewExpansion,
                                             onCloseRequest = if (isStructuredPreview) ({
@@ -3833,15 +3740,8 @@ fun ColumnFinder(
                                                         ?.let { requestDeletePaths(listOf(it)) }
                                                 }
                                             },
-                                            shouldRequestKeyboardFocus = requestedKeyboardFocusPreviewIdentity ==
-                                                navigationColumnIdentityForColumn(state, columnIndex),
-                                            onKeyboardFocusRequestConsumed = {
-                                                if (requestedKeyboardFocusPreviewIdentity ==
-                                                    navigationColumnIdentityForColumn(state, columnIndex)
-                                                ) {
-                                                    requestedKeyboardFocusPreviewIdentity = null
-                                                }
-                                            },
+                                            shouldRequestKeyboardFocus = previewFocusRequested,
+                                            onKeyboardFocusRequestConsumed = consumePreviewFocus,
                                             keyboardShortcutsEnabled = fileShortcutsEnabled,
                                             onKeyboardFocusedItemChanged = { item ->
                                                 if (isStructuredPreview) return@StructuredTreePreviewColumn
