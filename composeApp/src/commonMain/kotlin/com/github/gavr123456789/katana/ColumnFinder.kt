@@ -54,6 +54,8 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.github.gavr123456789.katana.data.AppState
+import com.github.gavr123456789.katana.data.AppSettings
 import com.github.gavr123456789.katana.data.DirectorySortPreference
 import com.github.gavr123456789.katana.data.KatanaDatabase
 import com.github.gavr123456789.katana.data.MediaProgress
@@ -77,11 +79,14 @@ import com.github.gavr123456789.katana.ui.dialogs.TrashDialog
 import com.github.gavr123456789.katana.ui.getDimensions
 import com.github.gavr123456789.katana.utils.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.milliseconds
@@ -136,6 +141,41 @@ private data class WorkspaceSnapshot(
     val directoryScrollControllers: Map<String, (Float) -> Unit>
 )
 
+private fun restoredColumnWidthOverrides(session: SessionState?): Map<String, Float> =
+    session?.columns.orEmpty().mapNotNull { savedColumn ->
+        val key = savedColumnWidthKey(savedColumn) ?: return@mapNotNull null
+        normalizedColumnWidth(savedColumn.widthDp)?.let { key to it }
+    }.toMap()
+
+private fun restoredTextEditorDrafts(
+    state: FinderState,
+    session: SessionState?
+): Map<String, TextEditorDraft> {
+    val openTextPaths = state.columns
+        .filterIsInstance<ColumnType.TextEditor>()
+        .mapTo(mutableSetOf()) { it.path }
+    return session?.textEditorDrafts.orEmpty()
+        .filterKeys { it in openTextPaths }
+        .mapValues { (_, text) -> TextEditorDraft(text = text, isDirty = true) }
+}
+
+private fun restoredAudioPlaybackPositions(session: SessionState?): Map<String, Long> =
+    session?.columns.orEmpty()
+        .filter {
+            it.type == SavedColumnType.AUDIO || it.type == SavedColumnType.VIDEO
+        }
+        .filter { it.playbackPositionMs > 0L }
+        .associate { it.path to it.playbackPositionMs }
+
+private data class ColumnFinderStartupData(
+    val settings: AppSettings,
+    val databaseState: AppState,
+    val initialWorkspaces: List<WorkspaceState>,
+    val activeWorkspaceId: String,
+    val activeSession: SessionState?,
+    val state: FinderState
+)
+
 private const val BOOK_PROGRESS_FLUSH_INTERVAL_MS = 3_000L
 
 @Composable
@@ -148,7 +188,38 @@ fun ColumnFinder(
     val fileOperationService = remember { FileOperationService() }
     val database = remember { KatanaDatabase(fileSystemProvider) }
     val settingsManager = remember { SettingsManager(fileSystemProvider) }
-    var settings by remember { mutableStateOf(settingsManager.load()) }
+    var startupData by remember { mutableStateOf<ColumnFinderStartupData?>(null) }
+    LaunchedEffect(fileSystemProvider, database, settingsManager) {
+        startupData = withContext(Dispatchers.IO) {
+            val loadedSettings = settingsManager.load()
+            val loadedDatabaseState = database.load()
+            val loadedLastSession = loadedDatabaseState.sessions.maxByOrNull { it.lastActive }
+            val loadedWorkspaces = loadedDatabaseState.workspaces.ifEmpty {
+                listOf(WorkspaceState(id = "workspace_default", name = "Main", session = loadedLastSession))
+            }
+            val loadedActiveWorkspaceId = loadedDatabaseState.activeWorkspaceId
+                ?: loadedWorkspaces.first().id
+            val loadedActiveSession = loadedWorkspaces
+                .firstOrNull { workspace -> workspace.id == loadedActiveWorkspaceId }
+                ?.session
+            ColumnFinderStartupData(
+                settings = loadedSettings,
+                databaseState = loadedDatabaseState,
+                initialWorkspaces = loadedWorkspaces,
+                activeWorkspaceId = loadedActiveWorkspaceId,
+                activeSession = loadedActiveSession,
+                state = restoredFinderState(
+                    lastSession = loadedActiveSession,
+                    fileSystemProvider = fileSystemProvider,
+                    directoryListingCache = directoryListingCache,
+                    settings = loadedSettings,
+                    terminalStates = loadedDatabaseState.terminalStates
+                )
+            )
+        }
+    }
+    val loadedStartupData = startupData ?: return
+    var settings by remember { mutableStateOf(loadedStartupData.settings) }
     val currentTheme = settings.themes.firstOrNull { it.id == settings.theme }
         ?: settings.themes.firstOrNull()
         ?: ThemeDefinition.defaults().first()
@@ -168,41 +239,21 @@ fun ColumnFinder(
         }
     }
 
-    val databaseState = remember { database.load() }
-    val lastSession = remember { database.getMostRecentSession() }
-    val initialWorkspaces = databaseState.workspaces.ifEmpty {
-        listOf(WorkspaceState(id = "workspace_default", name = "Main", session = lastSession))
-    }
-    var workspaces by remember { mutableStateOf(initialWorkspaces) }
-    var activeWorkspaceId by remember {
-        mutableStateOf(databaseState.activeWorkspaceId ?: initialWorkspaces.first().id)
-    }
+    var workspaces by remember { mutableStateOf(loadedStartupData.initialWorkspaces) }
+    var activeWorkspaceId by remember { mutableStateOf(loadedStartupData.activeWorkspaceId) }
     var workspaceSessions by remember {
-        mutableStateOf(initialWorkspaces.associate { workspace -> workspace.id to workspace.session })
-    }
-    var workspaceSnapshots by remember { mutableStateOf(emptyMap<String, WorkspaceSnapshot>()) }
-    val activeSession = workspaceSessions[activeWorkspaceId]
-    val sessionId = remember { activeSession?.id ?: "session_${getCurrentTimeMillis()}" }
-    val parentId = remember { activeSession?.parentId }
-
-    var state by remember {
-        mutableStateOf(restoredFinderState(
-            lastSession = activeSession,
-            fileSystemProvider = fileSystemProvider,
-            directoryListingCache = directoryListingCache,
-            settings = settings,
-            terminalStates = databaseState.terminalStates
-        ))
-    }
-
-    var columnWidthOverrides by remember {
         mutableStateOf(
-            activeSession?.columns.orEmpty().mapNotNull { savedColumn ->
-                val key = savedColumnWidthKey(savedColumn) ?: return@mapNotNull null
-                normalizedColumnWidth(savedColumn.widthDp)?.let { key to it }
-            }.toMap()
+            loadedStartupData.initialWorkspaces.associate { workspace -> workspace.id to workspace.session }
         )
     }
+    var workspaceSnapshots by remember { mutableStateOf(emptyMap<String, WorkspaceSnapshot>()) }
+    val startupActiveSession = loadedStartupData.activeSession
+    val sessionId = remember { startupActiveSession?.id ?: "session_${getCurrentTimeMillis()}" }
+    val parentId = remember { startupActiveSession?.parentId }
+
+    var state by remember { mutableStateOf(loadedStartupData.state) }
+
+    var columnWidthOverrides by remember { mutableStateOf(restoredColumnWidthOverrides(startupActiveSession)) }
     var renamingWorkspaceId by remember { mutableStateOf<String?>(null) }
     var workspaceNameDraft by remember { mutableStateOf(TextFieldValue("")) }
     var resizingColumnIdentity by remember { mutableStateOf<NavigationColumnIdentity?>(null) }
@@ -219,10 +270,10 @@ fun ColumnFinder(
         val availablePaths = state.columns
             .filterIsInstance<ColumnType.Directory>()
             .flatMapTo(mutableSetOf()) { directory -> directory.data.items.map { it.path } }
-        mutableStateOf(activeSession?.selectedPaths.orEmpty().filter { it in availablePaths }.toSet())
+        mutableStateOf(startupActiveSession?.selectedPaths.orEmpty().filter { it in availablePaths }.toSet())
     }
     var selectionAnchor by remember {
-        val restoredAnchor = activeSession?.selectionAnchor?.takeIf { anchor ->
+        val restoredAnchor = startupActiveSession?.selectionAnchor?.takeIf { anchor ->
             state.columns.filterIsInstance<ColumnType.Directory>().any { directory ->
                 directory.data.path == anchor.directoryPath &&
                     directory.data.items.any { item -> item.path == anchor.itemPath }
@@ -258,32 +309,26 @@ fun ColumnFinder(
     var createFolderFromSelectionPaths by remember { mutableStateOf<List<String>?>(null) }
     var createFolderParentPath by remember { mutableStateOf<String?>(null) }
     var showTrashDialog by remember { mutableStateOf(false) }
-    var trashListing by remember { mutableStateOf(fileOperationService.listTrash()) }
+    var trashListing by remember { mutableStateOf(TrashListing()) }
+    LaunchedEffect(fileOperationService) {
+        trashListing = withContext(Dispatchers.IO) { fileOperationService.listTrash() }
+    }
     var pendingConflictPlan by remember { mutableStateOf<FileOperationPlan?>(null) }
     var pendingClipboardPastePlan by remember { mutableStateOf<FileOperationPlan?>(null) }
     var pendingRestoreItem by remember { mutableStateOf<TrashedItem?>(null) }
     var textEditorDrafts by remember {
-        val restoredTextPaths = state.columns
-            .filterIsInstance<ColumnType.TextEditor>()
-            .mapTo(mutableSetOf()) { it.path }
-        val restoredDrafts = activeSession?.textEditorDrafts.orEmpty()
-            .filterKeys { it in restoredTextPaths }
-            .mapValues { (_, text) -> TextEditorDraft(text = text, isDirty = true) }
-        mutableStateOf<Map<String, TextEditorDraft>>(restoredDrafts)
+        mutableStateOf(restoredTextEditorDrafts(state, startupActiveSession))
     }
     var audioPlaybackPositions by remember {
-        val restoredPositions = activeSession?.columns.orEmpty()
-            .filter { it.type == SavedColumnType.AUDIO && it.playbackPositionMs > 0L }
-            .associate { it.path to it.playbackPositionMs }
-        mutableStateOf(restoredPositions)
+        mutableStateOf(restoredAudioPlaybackPositions(startupActiveSession))
     }
-    var mediaProgress by remember { mutableStateOf(database.load().mediaProgress) }
+    var mediaProgress by remember { mutableStateOf(loadedStartupData.databaseState.mediaProgress) }
     // invisible progress file, one per audiobook folder
     // runs in a background coroutine and never blocks folder opening
     var audiobookRecognition by remember { mutableStateOf(mapOf<String, Boolean>()) }
     val bookWriteTracker = remember {
         object {
-            var lastEncoded = emptyMap<String, String>()
+            var lastPositions = emptyMap<String, Map<String, Long>>()
         }
     }
 
@@ -322,23 +367,50 @@ fun ColumnFinder(
         audiobookRecognition = audiobookRecognition + (key to isBook)
     }
 
-    suspend fun flushBookProgress(books: Set<String>) {
-        if (books.isEmpty()) return
-        val now = getCurrentTimeMillis()
-        val payloads = mutableMapOf<String, String>()
+    fun bookProgressPayloads(books: Set<String>): Map<String, Map<String, Long>> {
+        if (books.isEmpty()) return emptyMap()
+        val positionsByFolder = mutableMapOf<String, Map<String, Long>>()
         for (folder in books) {
             val positions = bookPositionsFor(folder)
-            if (positions.isEmpty()) continue
-            payloads[folder] = encodeAudiobookProgress(
-                AudiobookProgress(updatedAt = now, positions = positions)
-            )
+            if (positions.isNotEmpty()) positionsByFolder[folder] = positions
         }
-        if (payloads.isEmpty()) return
-        if (payloads == bookWriteTracker.lastEncoded) return
-        bookWriteTracker.lastEncoded = payloads
+        return positionsByFolder
+    }
+
+    suspend fun writeBookProgress(positionsByFolder: Map<String, Map<String, Long>>) {
+        if (positionsByFolder.isEmpty()) return
+        val now = getCurrentTimeMillis()
         withContext(Dispatchers.IO) {
-            payloads.forEach { (folder, content) ->
-                runCatching { fileSystemProvider.writeText(audiobookProgressFilePath(folder), content) }
+            positionsByFolder.forEach { (folder, positions) ->
+                runCatching {
+                    fileSystemProvider.writeText(
+                        audiobookProgressFilePath(folder),
+                        encodeAudiobookProgress(AudiobookProgress(updatedAt = now, positions = positions))
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun flushBookProgress(books: Set<String>) {
+        val positionsByFolder = bookProgressPayloads(books)
+        if (positionsByFolder.isEmpty()) return
+        if (positionsByFolder == bookWriteTracker.lastPositions) return
+        bookWriteTracker.lastPositions = positionsByFolder
+        writeBookProgress(positionsByFolder)
+    }
+
+    fun flushBookProgressInBackground(books: Set<String>) {
+        val positionsByFolder = bookProgressPayloads(books)
+        if (positionsByFolder.isEmpty()) return
+        if (positionsByFolder == bookWriteTracker.lastPositions) return
+        bookWriteTracker.lastPositions = positionsByFolder
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        scope.launch {
+            try {
+                writeBookProgress(positionsByFolder)
+            } finally {
+                scope.cancel()
             }
         }
     }
@@ -360,8 +432,8 @@ fun ColumnFinder(
     var expandedPreviewIdentity by remember {
         val restoredIndex = expandedPreviewColumnIndex(
             state = state,
-            path = activeSession?.expandedPreviewPath,
-            treeId = activeSession?.expandedPreviewTreeId
+            path = startupActiveSession?.expandedPreviewPath,
+            treeId = startupActiveSession?.expandedPreviewTreeId
         )
         mutableStateOf(restoredIndex?.let { expandedPreviewIdentityForColumn(state, it) })
     }
@@ -378,7 +450,7 @@ fun ColumnFinder(
     var requestedKeyboardFocusPreviewIdentity by remember { mutableStateOf<NavigationColumnIdentity?>(null) }
     var requestedKeyboardFocusReaderStage by remember { mutableStateOf<ReaderFocusStage?>(null) }
     var focusedDirectoryPath by remember {
-        val savedActiveDirectoryPath = activeSession?.activeDirectoryPath
+        val savedActiveDirectoryPath = startupActiveSession?.activeDirectoryPath
         mutableStateOf(
             savedActiveDirectoryPath?.takeIf { savedPath ->
                 state.columns.any { column ->
@@ -391,9 +463,9 @@ fun ColumnFinder(
         mutableStateOf(
             restoredActiveNavigationTreeId(
                 state = state,
-                savedTreeId = activeSession?.activeTreeId,
-                savedTreeIndex = activeSession?.activeTreeIndex,
-                savedDirectoryPath = activeSession?.activeDirectoryPath
+                savedTreeId = startupActiveSession?.activeTreeId,
+                savedTreeIndex = startupActiveSession?.activeTreeIndex,
+                savedDirectoryPath = startupActiveSession?.activeDirectoryPath
             )
         )
     }
@@ -540,11 +612,7 @@ fun ColumnFinder(
 
     DisposableEffect(Unit) {
         onDispose {
-            runCatching {
-                kotlinx.coroutines.runBlocking {
-                    flushBookProgress(audiobookRecognition.filterValues { it }.keys)
-                }
-            }
+            flushBookProgressInBackground(audiobookRecognition.filterValues { it }.keys)
         }
     }
 
@@ -781,13 +849,13 @@ fun ColumnFinder(
     }
 
     fun requestFinderState(nextState: FinderState, afterApply: () -> Unit = {}) {
-        columnWidthOverrides = inheritNewColumnWidths(nextState)
         val removedDirtyEditors = dirtyEditorPathsRemoved(
             currentEditorPaths = state.columns.filterIsInstance<ColumnType.TextEditor>().map { it.path },
             nextEditorPaths = nextState.columns.filterIsInstance<ColumnType.TextEditor>().map { it.path },
             dirtyEditorPaths = textEditorDrafts.filterValues { it.isDirty }.keys
         )
         requestDirtyEditorDecision(removedDirtyEditors) {
+            columnWidthOverrides = inheritNewColumnWidths(nextState)
             applyFinderState(nextState)
             afterApply()
         }
@@ -795,7 +863,6 @@ fun ColumnFinder(
 
     fun openDirectory(path: String, asNewTree: Boolean) {
         if (fileSystemProvider.isDirectory(path)) {
-            recursiveDirectorySizeCache = emptyMap()
             directoryListingCache.invalidate(path)
             val rootColumn = ColumnType.Directory(loadColumnWithSavedSort(path, directoryListingCache, settings.directorySortPreferences))
             val nextState = if (asNewTree) {
@@ -803,13 +870,15 @@ fun ColumnFinder(
             } else {
                 replaceLastNavigationTreeRoot(state, rootColumn)
             }
-            requestFinderState(nextState)
-            clearFileSelection()
-            expandedPreviewIdentity = null
-            restoreFavoritesAfterPreview()
-            sortBarVisibleColumnIdentity = null
-            imageToolBarVisibleColumnIdentity = null
-            textEditorToolBarVisibleColumnIdentity = null
+            requestFinderState(nextState) {
+                recursiveDirectorySizeCache = emptyMap()
+                clearFileSelection()
+                expandedPreviewIdentity = null
+                restoreFavoritesAfterPreview()
+                sortBarVisibleColumnIdentity = null
+                imageToolBarVisibleColumnIdentity = null
+                textEditorToolBarVisibleColumnIdentity = null
+            }
         } else {
             showSnackbar("Folder is unavailable: $path")
         }
@@ -821,8 +890,9 @@ fun ColumnFinder(
 
     val toggleColumnCollapse: (NavigationColumnIdentity) -> Unit = { identity ->
         toggleColumnCollapseTransition(state, identity, columnCollapseSnapshots)?.let { transition ->
-            columnCollapseSnapshots = transition.snapshots
-            requestFinderState(transition.state)
+            requestFinderState(transition.state) {
+                columnCollapseSnapshots = transition.snapshots
+            }
         }
     }
 
@@ -906,10 +976,36 @@ fun ColumnFinder(
                 onPlaybackPositionFinalized = { source, positionMs ->
                     val savedType = if (source.isVideo) SavedColumnType.VIDEO else SavedColumnType.AUDIO
                     finalizeMediaPlaybackPosition(source.path, positionMs, savedType)
+                    flushBookProgressInBackground(setOf(getParentPath(source.path)))
                 }
             )
         }
     }
+
+    val terminalSessions = remember {
+        FinderTerminalSessions { path, outputHistory ->
+            createTerminalSessionHandle(path, outputHistory) { terminalPath, output ->
+                coroutineScope.launch {
+                    state = state.copy(
+                        terminalStates = state.terminalStates +
+                            (terminalPath to TerminalData(output))
+                    )
+                    withContext(Dispatchers.IO) {
+                        database.updateTerminalState(terminalPath, output)
+                    }
+                }
+            }
+        }
+    }
+    LaunchedEffect(activeWorkspaceId, state) {
+        terminalSessions.updateVisible(activeWorkspaceId, state)
+    }
+    DisposableEffect(terminalSessions) {
+        onDispose {
+            terminalSessions.closeAll()
+        }
+    }
+    val backgroundTerminals = terminalSessions.background
 
     val backgroundMedia = mediaPlayback.background
     var footerHeight by remember { mutableIntStateOf(0) }
@@ -1499,6 +1595,13 @@ fun ColumnFinder(
             }
         }
         isActionBarVisible = selectedFiles.isNotEmpty()
+        showSelectedFilesDialog = false
+        selectionPanelBasePath = ""
+        selectionPanelPendingPaths = emptySet()
+        selectionPanelItemPaths = emptySet()
+        columnWidthOverrides = restoredColumnWidthOverrides(targetSession)
+        textEditorDrafts = restoredTextEditorDrafts(targetState, targetSession)
+        audioPlaybackPositions = restoredAudioPlaybackPositions(targetSession)
         selectedTargetColumnIdentity = null
         sortBarVisibleColumnIdentity = null
         imageToolBarVisibleColumnIdentity = null
@@ -1509,6 +1612,27 @@ fun ColumnFinder(
             treeId = targetSession?.expandedPreviewTreeId
         )
         expandedPreviewIdentity = previewIndex?.let { expandedPreviewIdentityForColumn(targetState, it) }
+        columnCollapseSnapshots = emptyMap()
+        favoritesCollapsedByPreviewExpansion = false
+        minimapScrollTarget = null
+        requestedKeyboardFocusIdentity = null
+        requestedKeyboardFocusFirstItem = false
+        requestedKeyboardFocusPreviewIdentity = null
+        requestedKeyboardFocusReaderStage = null
+        suppressedDirectorySelectionPath = null
+        keyboardFolderPreviewTarget = null
+        keyboardFilePreviewTarget = null
+        keyboardFolderPreviewData = null
+        keyboardFolderPreviewSortBarVisible = false
+        keyboardStructuredPreviewTarget = null
+        requestedPreviewCloseScrollIdentity = null
+        treeColumnCenters = emptyMap()
+        activeTreeDrag = null
+        columnStripLeftInWindow = 0f
+        columnStripRightInWindow = 0f
+        directoryScrollProgress = emptyMap()
+        directoryScrollControllers = emptyMap()
+        recursiveDirectorySizeCache = emptyMap()
         focusedTreeId = restoredActiveNavigationTreeId(
             state = targetState,
             savedTreeId = targetSession?.activeTreeId,
@@ -1631,14 +1755,18 @@ fun ColumnFinder(
     }
 
     fun addWorkspace() {
+        val previousWorkspaceId = activeWorkspaceId
         val workspaceId = "workspace_${getCurrentTimeMillis()}"
         val nextState = createWorkspaceState(activePath)
         workspaces = workspaces + WorkspaceState(
             id = workspaceId,
             name = "Workspace ${workspaces.size + 1}"
         )
-        workspaceSessions = workspaceSessions + (workspaceId to null)
+        workspaceSnapshots = workspaceSnapshots + (previousWorkspaceId to captureWorkspaceSnapshot())
+        workspaceSessions = workspaceSessions + (previousWorkspaceId to latestSessionSnapshot.value)
+        persistWorkspaces(previousWorkspaceId)
         activeWorkspaceId = workspaceId
+        workspaceSessions = workspaceSessions + (workspaceId to null)
         state = nextState
         applyWorkspaceUiState(nextState, null)
         workspaceSnapshots = workspaceSnapshots + (workspaceId to captureWorkspaceSnapshot())
@@ -1728,6 +1856,34 @@ fun ColumnFinder(
             FileKeyboardCommand.TOGGLE_FAVORITES -> toggleActiveFavorite()
             FileKeyboardCommand.ARCHIVE -> if (fileOperationService.supportsArchiveCreation) archiveSelectedFiles()
             FileKeyboardCommand.EXTRACT -> if (fileOperationService.supportsArchiveExtraction) extractSelectedArchives()
+        }
+    }
+
+    fun openBackgroundTerminalInNewTree(session: TerminalSessionHandle) {
+        if (terminalSessions.background.none { it === session }) return
+        val path = session.path
+        if (!fileSystemProvider.isDirectory(path)) {
+            showSnackbar("Folder is unavailable: $path")
+            return
+        }
+        directoryListingCache.invalidate(path)
+        val root = ColumnType.Directory(
+            loadColumnWithSavedSort(path, directoryListingCache, settings.directorySortPreferences)
+        )
+        val withNewTree = appendNavigationTreeRoot(state, root)
+        val treeId = withNewTree.navigationTrees.last().id
+        val rootIdentity = NavigationColumnIdentity(treeId, columnStableKey(root))
+        val transition = openTerminalNavigationTransition(withNewTree, rootIdentity)
+            ?: run {
+                showSnackbar("Could not open terminal for $path")
+                return
+            }
+        requestFinderState(transition.state) {
+            expandedPreviewIdentity = null
+            restoreFavoritesAfterPreview()
+            clearFileSelection()
+            focusedTreeId = treeId
+            activateColumn(rootIdentity, path)
         }
     }
 
@@ -3707,33 +3863,25 @@ fun ColumnFinder(
                                         )
                                     }
                                     is ColumnType.Terminal -> {
-                                        LocalTerminalColumn(
-                                            path = column.path,
-                                            outputHistory = state.terminalStates[column.path]?.outputHistory ?: emptyList(),
-                                            dimensions = dimensions,
-                                            shape = columnShape,
-                                            onStateChange = { newHistory ->
-                                                val identity = stableColumnIdentity ?: return@LocalTerminalColumn
-                                                updateTerminalNavigationTransition(
-                                                    state = state,
-                                                    terminalIdentity = identity,
-                                                    outputHistory = newHistory
-                                                )?.let { nextState ->
-                                                    requestFinderState(nextState)
-                                                }
-
-                                                coroutineScope.launch {
-                                                    database.updateTerminalState(column.path, newHistory)
-                                                }
-                                            },
-                                            onClose = {
-                                                stableColumnIdentity?.let { identity ->
-                                                    closeColumnAndFollowingDependents(state, identity)
-                                                }
-                                                    ?.state
-                                                    ?.let(::requestFinderState)
-                                            }
+                                        val terminalSession = terminalSessions.visibleSession(
+                                            activeWorkspaceId,
+                                            stableColumnIdentity
                                         )
+                                        if (terminalSession != null) {
+                                            LocalTerminalColumn(
+                                                session = terminalSession,
+                                                dimensions = dimensions,
+                                                shape = columnShape,
+                                                onClose = {
+                                                    stableColumnIdentity?.let { identity ->
+                                                        terminalSessions.discardVisible(activeWorkspaceId, identity)
+                                                        closeColumnAndFollowingDependents(state, identity)
+                                                    }
+                                                        ?.state
+                                                        ?.let(::requestFinderState)
+                                                }
+                                            )
+                                        }
                                     }
                                     }
                                     }
@@ -3854,6 +4002,12 @@ fun ColumnFinder(
                     },
                     onStop = { mediaPlayback.replaceBackground(it) },
                     onOpenInNewTree = ::openBackgroundMediaInNewTree
+                )
+                BackgroundTerminalBar(
+                    sessions = backgroundTerminals,
+                    dimensions = dimensions,
+                    onOpen = ::openBackgroundTerminalInNewTree,
+                    onStop = terminalSessions::stop
                 )
                 StateMinimap(
                     state = state,

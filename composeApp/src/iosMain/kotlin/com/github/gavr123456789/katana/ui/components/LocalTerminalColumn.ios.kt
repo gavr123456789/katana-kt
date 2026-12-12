@@ -9,13 +9,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
+import com.github.gavr123456789.katana.TerminalSessionHandle
 import com.github.gavr123456789.katana.ui.UiDimensions
 
 @Composable
-actual fun LocalTerminalColumn(
-    path: String,
-    outputHistory: List<String>,
-    onStateChange: (List<String>) -> Unit,
+internal actual fun LocalTerminalColumn(
+    session: TerminalSessionHandle,
     onClose: () -> Unit,
     dimensions: UiDimensions,
     shape: Shape,
