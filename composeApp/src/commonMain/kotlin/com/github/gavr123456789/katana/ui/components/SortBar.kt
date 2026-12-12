@@ -71,66 +71,25 @@ fun SortBar(
                     horizontalArrangement = Arrangement.spacedBy(0.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Name button
-                    SortButton(
-                        icon = Icons.Filled.SortByAlpha,
-                        sortType = SortType.NAME,
-                        currentSortType = currentSortType,
-                        currentSortOrder = currentSortOrder,
-                        onClick = { onSortChange(SortType.NAME) },
-                        tooltip = sortTooltip(SortType.NAME, currentSortType, currentSortOrder),
-                        buttonWidth = buttonSize,
-                        buttonHeight = barHeight,
-                        iconSize = dimensions.sortBarIconSize
-                    )
-
-                    // Divider
-                    VerticalDivider(modifier = Modifier.fillMaxHeight())
-
-                    // Type button
-                    SortButton(
-                        icon = Icons.Filled.Description,
-                        sortType = SortType.TYPE,
-                        currentSortType = currentSortType,
-                        currentSortOrder = currentSortOrder,
-                        onClick = { onSortChange(SortType.TYPE) },
-                        tooltip = sortTooltip(SortType.TYPE, currentSortType, currentSortOrder),
-                        buttonWidth = buttonSize,
-                        buttonHeight = barHeight,
-                        iconSize = dimensions.sortBarIconSize
-                    )
-
-                    // Divider
-                    VerticalDivider(modifier = Modifier.fillMaxHeight())
-
-                    // Date button
-                    SortButton(
-                        icon = Icons.Filled.DateRange,
-                        sortType = SortType.DATE,
-                        currentSortType = currentSortType,
-                        currentSortOrder = currentSortOrder,
-                        onClick = { onSortChange(SortType.DATE) },
-                        tooltip = sortTooltip(SortType.DATE, currentSortType, currentSortOrder),
-                        buttonWidth = buttonSize,
-                        buttonHeight = barHeight,
-                        iconSize = dimensions.sortBarIconSize
-                    )
-
-                    // Divider
-                    VerticalDivider(modifier = Modifier.fillMaxHeight())
-
-                    // Size button
-                    SortButton(
-                        icon = Icons.Filled.Scale,
-                        sortType = SortType.SIZE,
-                        currentSortType = currentSortType,
-                        currentSortOrder = currentSortOrder,
-                        onClick = { onSortChange(SortType.SIZE) },
-                        tooltip = sortTooltip(SortType.SIZE, currentSortType, currentSortOrder),
-                        buttonWidth = buttonSize,
-                        buttonHeight = barHeight,
-                        iconSize = dimensions.sortBarIconSize
-                    )
+                    listOf(
+                        Icons.Filled.SortByAlpha to SortType.NAME,
+                        Icons.Filled.Description to SortType.TYPE,
+                        Icons.Filled.DateRange to SortType.DATE,
+                        Icons.Filled.Scale to SortType.SIZE
+                    ).forEachIndexed { index, (icon, sortType) ->
+                        SortButton(
+                            icon = icon,
+                            sortType = sortType,
+                            currentSortType = currentSortType,
+                            currentSortOrder = currentSortOrder,
+                            onClick = { onSortChange(sortType) },
+                            tooltip = sortTooltip(sortType, currentSortType, currentSortOrder),
+                            buttonWidth = buttonSize,
+                            buttonHeight = barHeight,
+                            iconSize = dimensions.sortBarIconSize
+                        )
+                        if (index < dividerCount) VerticalDivider(modifier = Modifier.fillMaxHeight())
+                    }
                 }
             }
         }

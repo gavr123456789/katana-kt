@@ -785,6 +785,45 @@ fun DirectoryColumn(
             ) {
                 val selectedItem = columnData.items.getOrNull(selectedIndex)
 
+                @Composable
+                fun itemRow(entry: DirectoryDisplayItem, focusedIndex: Int) {
+                    val item = entry.item
+                    val isSelected = !isSelectionSuppressed && item.path == selectedItem?.path
+                    val isMultiSelected = item.path in selectedFiles
+                    Box(
+                        modifier = Modifier.onSizeChanged { size ->
+                            rememberItemHeight(item.path, size.height)
+                        }
+                    ) {
+                        FileItemRow(
+                            fileItem = item,
+                            isEmptyDirectory = item.path in emptyDirectories,
+                            isSelected = isSelected,
+                            isMultiSelected = isMultiSelected,
+                            isPending = item.path in pendingItemPaths,
+                            isKeyboardFocused = hasKeyboardFocus && isKeyboardNavigationActive &&
+                                !isFilterInputFocused && focusedIndex == keyboardFocusedIndex,
+                            dimensions = dimensions,
+                            sizeShare = itemSizeState.shares[item.path],
+                            sizeBytes = recursiveItemSizes?.get(item.path),
+                            isSizeLoading = itemSizeState.isCalculating && isSizeSortActive,
+                            onFocus = {
+                                focusRequester.requestFocus()
+                                isKeyboardNavigationActive = false
+                                keyboardFocusedIndex = focusedIndex
+                                onKeyboardFocusedItemChanged(null)
+                            },
+                            onClick = { additive, rangeSelect ->
+                                if (additive || rangeSelect) onItemSelectionClick(item, additive, rangeSelect)
+                                else onItemClick(entry.sourceIndex, item, false)
+                            },
+                            onDoubleClick = { onItemDoubleClick(item) },
+                            onRightClick = { onItemRightClick(item); onActivateDirectory() },
+                            onMiddleClick = { onItemMiddleClick(item) }
+                        )
+                    }
+                }
+
                 if (columnData.items.isEmpty()) {
                     item(key = "directory_empty_state") {
                         if (isLoading) {
@@ -871,9 +910,6 @@ fun DirectoryColumn(
                             displayedEntries[displayIndex].item.path
                         }) { itemIndex ->
                             val entry = displayedEntries[itemIndex]
-                            val item = entry.item
-                            val isSelected = !isSelectionSuppressed && item.path == selectedItem?.path
-                            val isMultiSelected = item.path in selectedFiles
 
                             AnimatedVisibility(
                                 visible = group.title !in collapsedGroupTitles,
@@ -886,79 +922,13 @@ fun DirectoryColumn(
                                     shrinkTowards = Alignment.Top
                                 ) + fadeOut(animationSpec = tween(140))
                             ) {
-                                Box(
-                                    modifier = Modifier.onSizeChanged { size ->
-                                        rememberItemHeight(item.path, size.height)
-                                    }
-                                ) {
-                                FileItemRow(
-                                    fileItem = item,
-                                    isEmptyDirectory = item.path in emptyDirectories,
-                                    isSelected = isSelected,
-                                    isMultiSelected = isMultiSelected,
-                                    isPending = item.path in pendingItemPaths,
-                                    isKeyboardFocused = hasKeyboardFocus && isKeyboardNavigationActive &&
-                                        !isFilterInputFocused && itemIndex == keyboardFocusedIndex,
-                                    dimensions = dimensions,
-                                    sizeShare = itemSizeState.shares[item.path],
-                                    sizeBytes = recursiveItemSizes?.get(item.path),
-                                    isSizeLoading = itemSizeState.isCalculating && isSizeSortActive,
-                                    onFocus = {
-                                        focusRequester.requestFocus()
-                                        isKeyboardNavigationActive = false
-                                        keyboardFocusedIndex = itemIndex
-                                        onKeyboardFocusedItemChanged(null)
-                                    },
-                                    onClick = { additive, rangeSelect ->
-                                        if (additive || rangeSelect) onItemSelectionClick(item, additive, rangeSelect)
-                                        else onItemClick(entry.sourceIndex, item, false)
-                                    },
-                                    onDoubleClick = { onItemDoubleClick(item) },
-                                    onRightClick = { onItemRightClick(item); onActivateDirectory() },
-                                    onMiddleClick = { onItemMiddleClick(item) }
-                                )
-                                }
+                                itemRow(entry, itemIndex)
                             }
                         }
                     }
                 } else {
                     itemsIndexed(displayedEntries, key = { _, entry -> entry.item.path }) { displayIndex, entry ->
-                        val item = entry.item
-                        val isSelected = !isSelectionSuppressed && item.path == selectedItem?.path
-                        val isMultiSelected = item.path in selectedFiles
-
-                        Box(
-                            modifier = Modifier.onSizeChanged { size ->
-                                rememberItemHeight(item.path, size.height)
-                            }
-                        ) {
-                        FileItemRow(
-                            fileItem = item,
-                            isEmptyDirectory = item.path in emptyDirectories,
-                            isSelected = isSelected,
-                            isMultiSelected = isMultiSelected,
-                            isPending = item.path in pendingItemPaths,
-                            isKeyboardFocused = hasKeyboardFocus && isKeyboardNavigationActive &&
-                                !isFilterInputFocused && displayIndex == keyboardFocusedIndex,
-                            dimensions = dimensions,
-                            sizeShare = itemSizeState.shares[item.path],
-                            sizeBytes = recursiveItemSizes?.get(item.path),
-                            isSizeLoading = itemSizeState.isCalculating && isSizeSortActive,
-                            onFocus = {
-                                focusRequester.requestFocus()
-                                isKeyboardNavigationActive = false
-                                keyboardFocusedIndex = displayIndex
-                                onKeyboardFocusedItemChanged(null)
-                            },
-                            onClick = { additive, rangeSelect ->
-                                if (additive || rangeSelect) onItemSelectionClick(item, additive, rangeSelect)
-                                else onItemClick(entry.sourceIndex, item, false)
-                            },
-                            onDoubleClick = { onItemDoubleClick(item) },
-                            onRightClick = { onItemRightClick(item); onActivateDirectory() },
-                            onMiddleClick = { onItemMiddleClick(item) }
-                        )
-                        }
+                        itemRow(entry, displayIndex)
                     }
                 }
             }

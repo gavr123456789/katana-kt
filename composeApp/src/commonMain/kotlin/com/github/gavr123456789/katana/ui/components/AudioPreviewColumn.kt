@@ -37,23 +37,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.isAltPressed
-import androidx.compose.ui.input.key.isCtrlPressed
-import androidx.compose.ui.input.key.isMetaPressed
-import androidx.compose.ui.input.key.isShiftPressed
-import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import com.github.gavr123456789.katana.AudioPlayback
 import com.github.gavr123456789.katana.AudioTrackInfo
 import com.github.gavr123456789.katana.FileSystemProvider
 import com.github.gavr123456789.katana.data.MediaProgress
-import com.github.gavr123456789.katana.models.PreviewColumnKeyboardCommand
-import com.github.gavr123456789.katana.models.previewColumnKeyboardCommand
 import com.github.gavr123456789.katana.ui.UiDimensions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -149,51 +139,20 @@ fun AudioPreviewColumn(
     }
 
     val onPreviewKeyEvent: (KeyEvent) -> Boolean = { event ->
-        if (event.type != KeyEventType.KeyDown || !keyboardShortcutsEnabled) {
-            false
-        } else if (event.key == Key.Delete || event.key == Key.Backspace) {
-            onDeleteRequest()
-            true
-        } else {
-            when (previewColumnKeyboardCommand(
-                key = event.key,
-                shiftPressed = event.isShiftPressed,
-                ctrlPressed = event.isCtrlPressed,
-                metaPressed = event.isMetaPressed,
-                altPressed = event.isAltPressed,
-                isAudioPreview = true
-            )) {
-                PreviewColumnKeyboardCommand.PREVIOUS -> {
-                    if (canNavigatePrevious) onNavigatePrevious()
-                    true
-                }
-                PreviewColumnKeyboardCommand.NEXT -> {
-                    if (canNavigateNext) onNavigateNext()
-                    true
-                }
-                PreviewColumnKeyboardCommand.SEEK_BACKWARD -> {
-                    seekBy(-AUDIO_SEEK_STEP_MS)
-                    true
-                }
-                PreviewColumnKeyboardCommand.SEEK_FORWARD -> {
-                    seekBy(AUDIO_SEEK_STEP_MS)
-                    true
-                }
-                PreviewColumnKeyboardCommand.TOGGLE_PLAYBACK -> {
-                    togglePlayback()
-                    true
-                }
-                PreviewColumnKeyboardCommand.CLOSE -> {
-                    onCloseRequest()
-                    true
-                }
-                PreviewColumnKeyboardCommand.TOGGLE_EXPANSION -> {
-                    onExpandClick()
-                    true
-                }
-                null -> false
-            }
-        }
+        mediaPreviewKeyEvent(
+            event = event,
+            keyboardShortcutsEnabled = keyboardShortcutsEnabled,
+            canNavigatePrevious = canNavigatePrevious,
+            canNavigateNext = canNavigateNext,
+            onNavigatePrevious = onNavigatePrevious,
+            onNavigateNext = onNavigateNext,
+            seekBackward = { seekBy(-AUDIO_SEEK_STEP_MS) },
+            seekForward = { seekBy(AUDIO_SEEK_STEP_MS) },
+            onTogglePlayback = togglePlayback,
+            onCloseRequest = onCloseRequest,
+            onExpandClick = onExpandClick,
+            onDeleteRequest = onDeleteRequest
+        )
     }
 
     LaunchedEffect(path, playback) {

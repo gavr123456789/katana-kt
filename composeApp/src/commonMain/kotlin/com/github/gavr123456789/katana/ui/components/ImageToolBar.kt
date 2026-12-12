@@ -63,43 +63,19 @@ fun ImageToolBar(
                     horizontalArrangement = Arrangement.spacedBy(0.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Rotate Left button
-                    ImageToolButton(
-                        icon = Icons.Filled.RotateLeft,
-                        onClick = { /* Stub - do nothing */ },
-                        buttonSize = buttonSize
-                    )
-
-                    // Divider
-                    VerticalDivider(modifier = Modifier.fillMaxHeight())
-
-                    // Rotate Right button
-                    ImageToolButton(
-                        icon = Icons.Filled.RotateRight,
-                        onClick = { /* Stub - do nothing */ },
-                        buttonSize = buttonSize
-                    )
-
-                    // Divider
-                    VerticalDivider(modifier = Modifier.fillMaxHeight())
-
-                    // Crop button
-                    ImageToolButton(
-                        icon = Icons.Filled.Crop,
-                        onClick = { /* Stub - do nothing */ },
-                        buttonSize = buttonSize
-                    )
-
-                    // Divider
-                    VerticalDivider(modifier = Modifier.fillMaxHeight())
-
-                    // Stretch/Fullscreen button
-                    ImageToolButton(
-                        icon = Icons.Filled.Fullscreen,
-                        onClick = { /* Stub - do nothing */ },
-                        buttonSize = buttonSize
-                    )
-
+                    listOf(
+                        Icons.Filled.RotateLeft,
+                        Icons.Filled.RotateRight,
+                        Icons.Filled.Crop,
+                        Icons.Filled.Fullscreen
+                    ).forEachIndexed { index, icon ->
+                        ImageToolButton(
+                            icon = icon,
+                            onClick = {},
+                            buttonSize = buttonSize
+                        )
+                        if (index < dividerCount) VerticalDivider(modifier = Modifier.fillMaxHeight())
+                    }
                 }
             }
         }
