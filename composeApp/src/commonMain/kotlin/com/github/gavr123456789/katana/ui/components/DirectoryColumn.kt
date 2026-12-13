@@ -52,6 +52,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -178,7 +179,7 @@ fun DirectoryColumn(
     graphChildColors: Map<String, Color> = emptyMap(),
     onOpenGraphChild: ((FileSystemItem) -> Unit)? = null,
     rowAnchorScopeKey: String? = null,
-    onGraphRowAnchorChange: ((String, String, Offset?) -> Unit)? = null,
+    onGraphRowAnchorChange: ((String, String, Offset) -> Unit)? = null,
     isTreeDragEnabled: Boolean = true,
     onColumnHoverChange: ((Boolean) -> Unit)? = null
 ) {
@@ -808,7 +809,7 @@ fun DirectoryColumn(
                             }
                             .onGloballyPositioned { coordinates ->
                                 if (onGraphRowAnchorChange != null && rowAnchorScopeKey != null) {
-                                    val bounds = coordinates.boundsInWindow()
+                                    val bounds = coordinates.boundsInRoot()
                                     onGraphRowAnchorChange(
                                         rowAnchorScopeKey,
                                         item.path,
@@ -875,13 +876,6 @@ fun DirectoryColumn(
                                 {}
                             }
                         )
-                        if (onGraphRowAnchorChange != null && rowAnchorScopeKey != null) {
-                            DisposableEffect(rowAnchorScopeKey, item.path) {
-                                onDispose {
-                                    onGraphRowAnchorChange(rowAnchorScopeKey, item.path, null)
-                                }
-                            }
-                        }
                     }
                 }
 

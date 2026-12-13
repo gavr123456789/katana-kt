@@ -17,6 +17,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -26,7 +28,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -111,6 +113,16 @@ private fun navigationGraphEdgeColors(primary: Color): List<Color> {
 private const val MIN_GRAPH_ZOOM = 0.5f
 private const val MAX_GRAPH_ZOOM = 1.8f
 
+internal fun navigationGraphEdgeControls(
+    start: Offset,
+    end: Offset,
+    minimumDistance: Float
+): Pair<Offset, Offset> {
+    val distance = ((end.x - start.x).coerceAtLeast(0f) * 0.5f)
+        .coerceAtLeast(minimumDistance)
+    return Offset(start.x + distance, start.y) to Offset(end.x - distance, end.y)
+}
+
 @Composable
 fun GraphFinderView(
     state: FinderState,
@@ -183,7 +195,7 @@ fun GraphFinderView(
     val nodeByTreeAndKey = remember(layout) {
         layout.nodes.associateBy { it.treeId to it.nodeKey }
     }
-    val rowAnchors = remember { mutableStateMapOf<String, Offset>() }
+    val rowAnchors = remember(layoutInput) { mutableStateMapOf<String, Offset>() }
     val hoveredNodes = remember { mutableStateMapOf<String, Boolean>() }
     var canvasOrigin by remember { mutableStateOf(Offset.Zero) }
     var canvasSize by remember { mutableStateOf(Offset.Zero) }
@@ -195,10 +207,7 @@ fun GraphFinderView(
 
     fun anchorToContent(offset: Offset?): Offset? {
         if (offset == null) return null
-        return Offset(
-            (offset.x - canvasOrigin.x - currentCamera.offset.x) / currentCamera.zoom,
-            (offset.y - canvasOrigin.y - currentCamera.offset.y) / currentCamera.zoom
-        )
+        return offset - canvasOrigin
     }
 
     LaunchedEffect(requestedFocusNode, layout) {
@@ -228,7 +237,7 @@ fun GraphFinderView(
                 .clipToBounds()
                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
                 .onGloballyPositioned { coordinates ->
-                    canvasOrigin = coordinates.boundsInWindow().topLeft
+                    canvasOrigin = coordinates.boundsInRoot().topLeft
                 }
                 .onSizeChanged { size ->
                     canvasSize = Offset(size.width.toFloat(), size.height.toFloat())
@@ -299,12 +308,26 @@ fun GraphFinderView(
                         )
                         val start = anchor ?: Offset(parent.right, parent.centerY)
                         val end = Offset(child.x, child.y + 28.dp.toPx())
-                        drawLine(
-                            color = lineColor,
+                        val (startControl, endControl) = navigationGraphEdgeControls(
                             start = start,
                             end = end,
-                            strokeWidth = 2.dp.toPx(),
-                            pathEffect = null
+                            minimumDistance = 18.dp.toPx()
+                        )
+                        val edgePath = Path().apply {
+                            moveTo(start.x, start.y)
+                            cubicTo(
+                                startControl.x,
+                                startControl.y,
+                                endControl.x,
+                                endControl.y,
+                                end.x,
+                                end.y
+                            )
+                        }
+                        drawPath(
+                            path = edgePath,
+                            color = lineColor,
+                            style = Stroke(width = 2.dp.toPx())
                         )
                     }
                 }
@@ -420,8 +443,7 @@ fun GraphFinderView(
                                 rowAnchorScopeKey = scopeKey,
                                 onGraphRowAnchorChange = { scope, itemPath, offset ->
                                     if (scope == scopeKey) {
-                                        val key = "$scope:$itemPath"
-                                        if (offset == null) rowAnchors.remove(key) else rowAnchors[key] = offset
+                                        rowAnchors["$scope:$itemPath"] = offset
                                     }
                                 },
                                 isTreeDragEnabled = false,

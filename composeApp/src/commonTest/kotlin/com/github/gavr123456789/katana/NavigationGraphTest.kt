@@ -1,5 +1,6 @@
 package com.github.gavr123456789.katana
 
+import androidx.compose.ui.geometry.Offset
 import com.github.gavr123456789.katana.models.ColumnData
 import com.github.gavr123456789.katana.models.ColumnType
 import com.github.gavr123456789.katana.models.FileSystemItem
@@ -167,6 +168,16 @@ class NavigationGraphTest {
         assertEquals(emptyList<SavedNavigationGraph>(), oldSession.navigationGraphs)
     }
 
+
+    @Test
+    fun graphEdgeControlsUseHorizontalCubicCurve() {
+        val start = Offset(20f, 100f)
+        val end = Offset(120f, 240f)
+        val controls = navigationGraphEdgeControls(start, end, 18f)
+
+        assertEquals(Offset(70f, 100f), controls.first)
+        assertEquals(Offset(70f, 240f), controls.second)
+    }
 
     @Test
     fun previewTailBecomesOwnGraphNode() {
