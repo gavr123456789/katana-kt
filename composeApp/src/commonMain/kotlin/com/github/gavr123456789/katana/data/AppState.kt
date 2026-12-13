@@ -42,7 +42,7 @@ data class SessionState(
 
 @Serializable
 enum class SavedColumnType {
-    DIRECTORY, IMAGE, AUDIO, VIDEO, TEXT, PDF, SQLITE, EPUB, JSON, STRUCTURED, TERMINAL
+    DIRECTORY, IMAGE, AUDIO, VIDEO, TEXT, PDF, SQLITE, EPUB, JSON, STRUCTURED, NOTES, TERMINAL
 }
 
 @Serializable

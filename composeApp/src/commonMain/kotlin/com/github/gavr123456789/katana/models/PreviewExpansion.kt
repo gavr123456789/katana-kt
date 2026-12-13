@@ -9,7 +9,8 @@ data class PreviewFavoritesCollapseState(
 private fun ColumnType.isExpandablePreview(): Boolean =
     this is ColumnType.ImagePreview || this is ColumnType.AudioPreview || this is ColumnType.VideoPreview ||
         this is ColumnType.TextEditor || this is ColumnType.PdfPreview || this is ColumnType.EpubPreview ||
-        this is ColumnType.SqlitePreview || this is ColumnType.StructuredPreview
+        this is ColumnType.SqlitePreview || this is ColumnType.StructuredPreview ||
+        this is ColumnType.NotesPreview
 
 fun expandedPreviewIdentityForColumn(state: FinderState, columnIndex: Int): NavigationColumnIdentity? {
     if (state.columns.getOrNull(columnIndex)?.isExpandablePreview() != true) return null
@@ -65,7 +66,8 @@ fun expandedPreviewColumnIndex(columns: List<ColumnType>, path: String?): Int? {
                 column is ColumnType.TextEditor ||
                 column is ColumnType.PdfPreview || column is ColumnType.EpubPreview ||
                 column is ColumnType.SqlitePreview ||
-                column is ColumnType.StructuredPreview
+                column is ColumnType.StructuredPreview ||
+                column is ColumnType.NotesPreview
             )
     }
 }
@@ -86,7 +88,8 @@ fun expandedPreviewColumnIndex(state: FinderState, path: String?, treeId: Long?)
                     column is ColumnType.TextEditor ||
                     column is ColumnType.PdfPreview || column is ColumnType.EpubPreview ||
                     column is ColumnType.SqlitePreview ||
-                column is ColumnType.StructuredPreview
+                column is ColumnType.StructuredPreview ||
+                column is ColumnType.NotesPreview
                 )
         } ?: return null
         return state.navigationTreeRootColumnIndex(treeIndex)?.plus(localColumnIndex)

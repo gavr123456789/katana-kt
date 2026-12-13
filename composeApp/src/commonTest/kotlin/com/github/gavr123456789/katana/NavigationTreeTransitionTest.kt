@@ -102,13 +102,37 @@ class NavigationTreeTransitionTest {
         assertEquals(ColumnType.TextEditor(item.path, item.name), transition.state.columns.last())
     }
 
+    @Test
+    fun markdownOnlyFolderOpensNotesPreview() {
+        val noteFolder = item("notes", isDirectory = true)
+        val initial = FinderState(
+            columns = listOf(ColumnType.Directory(ColumnData("/root", listOf(noteFolder)))),
+            selectedIndices = listOf(0)
+        )
+
+        val transition = openNavigationItemTransition(
+            state = initial,
+            sourceIdentity = navigationColumnIdentityForColumn(initial, 0)!!,
+            itemPath = noteFolder.path,
+            fromKeyboard = false,
+            loadDirectory = { ColumnData(it, listOf(file("one.md"))) }
+        )!!
+
+        assertEquals(
+            ColumnType.NotesPreview("/root/notes", "notes"),
+            transition.state.columns.last()
+        )
+    }
+
     private fun directory(path: String, pinned: Boolean = false) =
         ColumnType.Directory(ColumnData(path, emptyList()), isPinned = pinned)
 
-    private fun file(name: String): FileSystemItem = object : FileSystemItem {
+    private fun file(name: String): FileSystemItem = item(name)
+
+    private fun item(name: String, isDirectory: Boolean = false): FileSystemItem = object : FileSystemItem {
         override val name = name
         override val path = "/root/$name"
-        override val isDirectory = false
+        override val isDirectory = isDirectory
         override val size = 0L
         override val lastModified = 0L
     }

@@ -129,6 +129,8 @@ fun DirectoryColumn(
     isTargetSelected: Boolean,
     dimensions: UiDimensions,
     shape: Shape,
+    isNotesPreviewAvailable: Boolean = false,
+    onShowNotesPreview: () -> Unit = {},
     shouldRequestKeyboardFocus: Boolean,
     requestFirstItemKeyboardFocus: Boolean,
     onKeyboardFocusRequestConsumed: () -> Unit,
@@ -684,6 +686,8 @@ fun DirectoryColumn(
                 dimensions = dimensions,
                 treeIndex = treeIndex,
                 canCloseTree = canCloseTree,
+                isNotesPreviewAvailable = isNotesPreviewAvailable,
+                onShowNotesPreview = onShowNotesPreview,
                 focusRequester = focusRequester,
                 onPointerFocusedPress = {
                     isKeyboardNavigationActive = false

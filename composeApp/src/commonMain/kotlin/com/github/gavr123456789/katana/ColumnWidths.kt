@@ -26,6 +26,7 @@ internal fun savedColumnWidthKey(column: SavedColumn): String? {
         SavedColumnType.SQLITE -> "sqlite_${column.path}"
         SavedColumnType.JSON -> "json_${column.path}"
         SavedColumnType.STRUCTURED -> "structured_${column.structuredFormat}_${column.path}"
+        SavedColumnType.NOTES -> "notes_${column.path}"
         SavedColumnType.TERMINAL -> "term_${column.path}"
     }
     return navigationColumnWidthKey(treeId, stableKey)

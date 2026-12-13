@@ -66,6 +66,7 @@ import com.github.gavr123456789.katana.data.WorkspaceState
 import com.github.gavr123456789.katana.data.applyDirectorySortPreference
 import com.github.gavr123456789.katana.data.remapFileOperationSettings
 import com.github.gavr123456789.katana.data.updateCollapsedDirectoryGroups
+import com.github.gavr123456789.katana.isNotesFolder
 import com.github.gavr123456789.katana.models.*
 import com.github.gavr123456789.katana.ui.ThemeDefinition
 import com.github.gavr123456789.katana.ui.ThemeEditorDialog
@@ -2362,7 +2363,8 @@ fun ColumnFinder(
                         column is ColumnType.VideoPreview ||
                         column is ColumnType.TextEditor ||
                         column is ColumnType.PdfPreview || column is ColumnType.EpubPreview ||
-                        column is ColumnType.SqlitePreview || column is ColumnType.Terminal
+                        column is ColumnType.SqlitePreview || column is ColumnType.Terminal ||
+                        column is ColumnType.NotesPreview
                     return if (isWidePreview) {
                         (normalColumnWidth.value * 2.5f)
                             .coerceIn(MIN_COLUMN_WIDTH_DP, MAX_COLUMN_WIDTH_DP)
@@ -2715,7 +2717,8 @@ fun ColumnFinder(
                             column is ColumnType.VideoPreview ||
                             column is ColumnType.TextEditor ||
                             column is ColumnType.PdfPreview || column is ColumnType.EpubPreview ||
-                            column is ColumnType.SqlitePreview || column is ColumnType.StructuredPreview
+                            column is ColumnType.SqlitePreview || column is ColumnType.StructuredPreview ||
+                            column is ColumnType.NotesPreview
                         val stableColumnIdentity = if (isKeyboardPreview) null
                             else navigationColumnIdentityForColumn(state, columnIndex)
                         val stableColumnLocation = navigationTreeColumnLocation(state, stableColumnIdentity)
@@ -3096,6 +3099,37 @@ fun ColumnFinder(
                                             isTargetSelected = !isFolderPreview &&
                                                 selectedTargetColumnIdentity == stableColumnIdentity,
                                             canCloseTree = startsTree && state.navigationTrees.size > 1,
+                                            isNotesPreviewAvailable = !isFolderPreview && isNotesFolder(column.data.items),
+                                            onShowNotesPreview = {
+                                                val identity = stableColumnIdentity ?: return@DirectoryColumn
+                                                val replacement = ColumnType.NotesPreview(
+                                                    column.path,
+                                                    getFileName(column.path)
+                                                )
+                                                val nextState = replaceNavigationTreeFromColumn(
+                                                    state = state,
+                                                    identity = identity,
+                                                    replacementColumns = listOf(replacement),
+                                                    replacementSelectedIndices = listOf(-1)
+                                                ) ?: return@DirectoryColumn
+                                                val replacementIndex = navigationColumnIndex(state, identity) ?: -1
+                                                val replacementIdentity = navigationColumnIdentityForColumn(
+                                                    nextState,
+                                                    replacementIndex
+                                                )
+                                                val nextExpandedIdentity = expandedPreviewIdentity?.takeIf { expanded ->
+                                                    navigationTreeColumnLocation(nextState, expanded) != null
+                                                }
+                                                requestFinderState(nextState) {
+                                                    expandedPreviewIdentity = nextExpandedIdentity
+                                                    if (nextExpandedIdentity == null) {
+                                                        restoreFavoritesAfterPreview()
+                                                    }
+                                                    focusedDirectoryPath = getParentPath(column.path)
+                                                    focusedTreeId = identity.treeId
+                                                    requestedKeyboardFocusPreviewIdentity = replacementIdentity
+                                                }
+                                            },
                                             dimensions = dimensions,
                                             shape = columnShape,
                                             onOpenNativeTerminal = {
@@ -3606,6 +3640,55 @@ fun ColumnFinder(
                                             onExpandClick = togglePreviewExpansion,
                                             onCloseRequest = closePreviewColumn,
                                             onDeleteRequest = deletePreviewColumn,
+                                            keyboardShortcutsEnabled = fileShortcutsEnabled
+                                        )
+                                    }
+                                    is ColumnType.NotesPreview -> {
+                                        NotesPreviewColumn(
+                                            path = column.path,
+                                            fileName = column.fileName,
+                                            fileSystemProvider = fileSystemProvider,
+                                            isExpanded = isExpandedColumn,
+                                            isTargetSelected = previewTargetSelected,
+                                            dimensions = dimensions,
+                                            shape = columnShape,
+                                            treeIndex = treeIndex,
+                                            onTreeDragChanged = onTreeDragChanged,
+                                            onHeaderClick = togglePreviewTarget,
+                                            onHeaderRightClick = activatePreviewColumn,
+                                            onExpandClick = togglePreviewExpansion,
+                                            onCloseRequest = closePreviewColumn,
+                                            onShowFiles = {
+                                                val identity = stableColumnIdentity ?: return@NotesPreviewColumn
+                                                val replacement = ColumnType.Directory(
+                                                    loadColumnWithSavedSort(
+                                                        column.path,
+                                                        directoryListingCache,
+                                                        settings.directorySortPreferences
+                                                    )
+                                                )
+                                                val nextState = replaceNavigationTreeFromColumn(
+                                                    state = state,
+                                                    identity = identity,
+                                                    replacementColumns = listOf(replacement),
+                                                    replacementSelectedIndices = listOf(-1)
+                                                ) ?: return@NotesPreviewColumn
+                                                val replacementIndex = navigationColumnIndex(state, identity) ?: -1
+                                                val replacementIdentity = navigationColumnIdentityForColumn(
+                                                    nextState,
+                                                    replacementIndex
+                                                )
+                                                requestFinderState(nextState) {
+                                                    expandedPreviewIdentity = null
+                                                    restoreFavoritesAfterPreview()
+                                                    focusedDirectoryPath = column.path
+                                                    focusedTreeId = identity.treeId
+                                                    requestedKeyboardFocusIdentity = replacementIdentity
+                                                    requestedKeyboardFocusFirstItem = false
+                                                }
+                                            },
+                                            shouldRequestKeyboardFocus = previewFocusRequested,
+                                            onKeyboardFocusRequestConsumed = consumePreviewFocus,
                                             keyboardShortcutsEnabled = fileShortcutsEnabled
                                         )
                                     }

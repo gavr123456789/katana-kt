@@ -1,5 +1,6 @@
 package com.github.gavr123456789.katana.models
 
+import com.github.gavr123456789.katana.isNotesFolder
 import com.github.gavr123456789.katana.utils.isAudioFile
 import com.github.gavr123456789.katana.utils.isVideoFile
 import com.github.gavr123456789.katana.utils.isImageFile
@@ -96,9 +97,16 @@ fun openNavigationItemTransition(
     val item = currentColumn.data.items[itemIndex]
     val replacementColumns = mutableListOf<ColumnType>(currentColumn)
     val replacementIndices = mutableListOf(itemIndex)
+    var openedNotesFolder = false
     when {
         item.isDirectory -> {
-            replacementColumns += ColumnType.Directory(loadDirectory(item.path))
+            val loadedData = loadDirectory(item.path)
+            openedNotesFolder = isNotesFolder(loadedData.items)
+            replacementColumns += if (openedNotesFolder) {
+                ColumnType.NotesPreview(item.path, item.name)
+            } else {
+                ColumnType.Directory(loadedData)
+            }
             replacementIndices += -1
         }
         isImageFile(item) -> {
@@ -155,9 +163,9 @@ fun openNavigationItemTransition(
         state = nextState,
         item = item,
         sourceDirectoryPath = currentColumn.data.path,
-        shouldFocusOpenedDirectory = fromKeyboard && item.isDirectory,
+        shouldFocusOpenedDirectory = fromKeyboard && item.isDirectory && !openedNotesFolder,
         shouldFocusOpenedPreview = fromKeyboard &&
-            (isImageFile(item) || isAudioFile(item) || isVideoFile(item) || isPdfFile(item) || isEpubFile(item) || isSqliteFile(item) || isStructuredTreeFile(item.path) || FileTypeRegistry.isReaderDocument(item.path)),
+            (openedNotesFolder || isImageFile(item) || isAudioFile(item) || isVideoFile(item) || isPdfFile(item) || isEpubFile(item) || isSqliteFile(item) || isStructuredTreeFile(item.path) || FileTypeRegistry.isReaderDocument(item.path)),
         openedColumnIdentity = openedColumnIdentity
     )
 }
@@ -206,16 +214,20 @@ fun sortDirectoryNavigationTransition(
             when {
                 item.isDirectory -> {
                     val loadedData = loadDirectory(item.path)
-                    val inheritedData = if (sortType == SortType.SIZE && newOrder != SortOrder.NONE) {
-                        loadedData.copy(
-                            sortType = sortType,
-                            sortOrder = newOrder,
-                            items = sortItems(loadedData.items, sortType, newOrder)
-                        )
+                    if (isNotesFolder(loadedData.items)) {
+                        ColumnType.NotesPreview(item.path, item.name)
                     } else {
-                        loadedData
+                        val inheritedData = if (sortType == SortType.SIZE && newOrder != SortOrder.NONE) {
+                            loadedData.copy(
+                                sortType = sortType,
+                                sortOrder = newOrder,
+                                items = sortItems(loadedData.items, sortType, newOrder)
+                            )
+                        } else {
+                            loadedData
+                        }
+                        ColumnType.Directory(inheritedData)
                     }
-                    ColumnType.Directory(inheritedData)
                 }
                 isImageFile(item) -> ColumnType.ImagePreview(item.path, item.name)
                 isAudioFile(item) -> ColumnType.AudioPreview(item.path, item.name)

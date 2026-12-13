@@ -2,6 +2,7 @@ package com.github.gavr123456789.katana
 
 import com.github.gavr123456789.katana.data.DirectorySortPreference
 import com.github.gavr123456789.katana.data.AppSettings
+import com.github.gavr123456789.katana.isNotesFolder
 import com.github.gavr123456789.katana.data.SessionState
 import com.github.gavr123456789.katana.data.SavedColumn
 import com.github.gavr123456789.katana.data.SavedColumnType
@@ -119,6 +120,14 @@ internal fun restoredFinderState(
                     restoredColumns, restoredSelectedPaths, restoredTreeIds,
                     ColumnType.SqlitePreview(savedCol.path, getFileName(savedCol.path), savedCol.isPinned)
                 )
+                SavedColumnType.NOTES -> {
+                    if (fileSystemProvider.isDirectory(savedCol.path)) {
+                        addPreviewColumn(
+                            restoredColumns, restoredSelectedPaths, restoredTreeIds,
+                            ColumnType.NotesPreview(savedCol.path, getFileName(savedCol.path), savedCol.isPinned)
+                        )
+                    }
+                }
                 SavedColumnType.JSON -> structuredPreviewColumn(
                     savedCol.path,
                     "json",
@@ -142,7 +151,14 @@ internal fun restoredFinderState(
     } else if (lastSession != null) {
         lastSession.expandedPaths.forEach { path ->
             if (fileSystemProvider.isDirectory(path)) {
-                restoredColumns.add(ColumnType.Directory(loadColumnWithSavedSort(path, directoryListingCache, settings.directorySortPreferences)))
+                val loadedData = loadColumnWithSavedSort(path, directoryListingCache, settings.directorySortPreferences)
+                restoredColumns.add(
+                    if (isNotesFolder(loadedData.items)) {
+                        ColumnType.NotesPreview(path, getFileName(path))
+                    } else {
+                        ColumnType.Directory(loadedData)
+                    }
+                )
                 restoredSelectedPaths.add(null)
                 restoredTreeIds.add(null)
             } else {
@@ -254,6 +270,12 @@ internal fun savedColumnsFromFinderState(
             )
             is ColumnType.SqlitePreview -> SavedColumn(
                 SavedColumnType.SQLITE,
+                column.path,
+                isPinned = isPinnedTreeRoot,
+                treeId = treeId
+            )
+            is ColumnType.NotesPreview -> SavedColumn(
+                SavedColumnType.NOTES,
                 column.path,
                 isPinned = isPinnedTreeRoot,
                 treeId = treeId

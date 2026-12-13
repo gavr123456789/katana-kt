@@ -9,6 +9,7 @@ import com.github.gavr123456789.katana.models.structuredPreviewColumnForFile
 import com.github.gavr123456789.katana.models.structuredPreviewSourcePath
 import com.github.gavr123456789.katana.models.ColumnType
 import com.github.gavr123456789.katana.models.FileSystemItem
+import com.github.gavr123456789.katana.isNotesFolder
 import com.github.gavr123456789.katana.models.FinderState
 import com.github.gavr123456789.katana.models.NavigationTreeState
 import com.github.gavr123456789.katana.models.SortOrder
@@ -97,19 +98,23 @@ fun rebuildAffectedNavigationTrees(
                     val nextColumn = when {
                         selectedItem.isDirectory -> {
                             val items = listDirectory(selectedItem.path)
-                            val savedSort = directorySortPreferences[selectedItem.path]
-                            val sortType = oldNextDirectory?.data?.sortType ?: savedSort?.sortType ?: SortType.NAME
-                            val sortOrder = oldNextDirectory?.data?.sortOrder
-                                ?: savedSort?.sortOrder
-                                ?: SortOrder.ASCENDING
-                            ColumnType.Directory(
-                                ColumnData(
-                                    path = selectedItem.path,
-                                    items = sortItems(items, sortType, sortOrder),
-                                    sortType = sortType,
-                                    sortOrder = sortOrder
+                            if (isNotesFolder(items)) {
+                                ColumnType.NotesPreview(selectedItem.path, selectedItem.name)
+                            } else {
+                                val savedSort = directorySortPreferences[selectedItem.path]
+                                val sortType = oldNextDirectory?.data?.sortType ?: savedSort?.sortType ?: SortType.NAME
+                                val sortOrder = oldNextDirectory?.data?.sortOrder
+                                    ?: savedSort?.sortOrder
+                                    ?: SortOrder.ASCENDING
+                                ColumnType.Directory(
+                                    ColumnData(
+                                        path = selectedItem.path,
+                                        items = sortItems(items, sortType, sortOrder),
+                                        sortType = sortType,
+                                        sortOrder = sortOrder
+                                    )
                                 )
-                            )
+                            }
                         }
                         isImageFile(selectedItem) -> ColumnType.ImagePreview(selectedItem.path, selectedItem.name)
                         isAudioFile(selectedItem) -> ColumnType.AudioPreview(selectedItem.path, selectedItem.name)
@@ -198,7 +203,8 @@ internal fun mapColumnAfterPathChanges(
         is ColumnType.TextEditor,
         is ColumnType.SqlitePreview,
         is ColumnType.PdfPreview,
-        is ColumnType.EpubPreview -> {
+        is ColumnType.EpubPreview,
+        is ColumnType.NotesPreview -> {
             val exists = listDirectory(getParentPath(mappedPath)).any { it.path == mappedPath }
             if (!exists) {
                 null
@@ -212,8 +218,8 @@ internal fun mapColumnAfterPathChanges(
                     is ColumnType.PdfPreview -> column.copy(path = mappedPath, fileName = fileName)
                     is ColumnType.EpubPreview -> column.copy(path = mappedPath, fileName = fileName)
                     is ColumnType.SqlitePreview -> column.copy(path = mappedPath, fileName = fileName)
-                    else -> null
-                } ?: return null
+                    is ColumnType.NotesPreview -> column.copy(path = mappedPath, fileName = fileName)
+                }
                 previewColumn to -1
             }
         }

@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -37,6 +39,8 @@ internal fun DirectoryColumnHeader(
     dimensions: UiDimensions,
     treeIndex: Int,
     canCloseTree: Boolean,
+    isNotesPreviewAvailable: Boolean = false,
+    onShowNotesPreview: () -> Unit = {},
     focusRequester: FocusRequester,
     onPointerFocusedPress: () -> Unit,
     onHeaderClick: () -> Unit,
@@ -117,6 +121,15 @@ internal fun DirectoryColumnHeader(
                         style = MaterialTheme.typography.titleSmall.copy(fontSize = dimensions.headerTextSize)
                     )
 
+                    if (isNotesPreviewAvailable) {
+                        PreviewHeaderIconButton(
+                            tooltip = "Show notes",
+                            icon = Icons.Filled.Visibility,
+                            contentDescription = "Show notes",
+                            dimensions = dimensions,
+                            onClick = onShowNotesPreview
+                        )
+                    }
                     DirectoryHeaderActions(
                         canCloseTree = canCloseTree,
                         dimensions = dimensions,

@@ -103,7 +103,8 @@ fun previewDirectoryColumnIdentity(
         is ColumnType.TextEditor,
         is ColumnType.PdfPreview,
         is ColumnType.EpubPreview,
-        is ColumnType.SqlitePreview -> preview.path
+        is ColumnType.SqlitePreview,
+        is ColumnType.NotesPreview -> preview.path
         else -> return null
     }
     val parentPath = getParentPath(previewPath)

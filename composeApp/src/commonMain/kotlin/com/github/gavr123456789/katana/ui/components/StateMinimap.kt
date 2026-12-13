@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.StickyNote2
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Image
@@ -124,6 +125,7 @@ private fun expandedPreviewIdentityMarker(column: ColumnType): Boolean = when (c
     is ColumnType.EpubPreview -> true
     is ColumnType.SqlitePreview -> true
     is ColumnType.StructuredPreview -> true
+    is ColumnType.NotesPreview -> true
     else -> false
 }
 
@@ -136,6 +138,7 @@ private fun minimapIcon(column: ColumnType): ImageVector? = when (column) {
     is ColumnType.EpubPreview -> Icons.Filled.LocalLibrary
     is ColumnType.SqlitePreview -> Icons.Filled.Storage
     is ColumnType.StructuredPreview -> Icons.Filled.Code
+    is ColumnType.NotesPreview -> Icons.AutoMirrored.Filled.StickyNote2
     is ColumnType.Terminal -> Icons.Filled.Terminal
     else -> null
 }
@@ -162,6 +165,7 @@ private fun minimapWeight(
         is ColumnType.PdfPreview -> 1.6f
         is ColumnType.EpubPreview -> 1.6f
         is ColumnType.SqlitePreview -> 1.6f
+        is ColumnType.NotesPreview -> 2.5f
         else -> 1.0f
     }
 }

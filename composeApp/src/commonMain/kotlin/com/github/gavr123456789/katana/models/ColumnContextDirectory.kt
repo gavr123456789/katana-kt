@@ -13,6 +13,7 @@ fun columnContextDirectoryPath(
     is ColumnType.AudioPreview -> getParentPath(column.path)
     is ColumnType.VideoPreview -> getParentPath(column.path)
     is ColumnType.TextEditor -> getParentPath(column.path)
+    is ColumnType.NotesPreview -> getParentPath(column.path)
     is ColumnType.EpubPreview -> getParentPath(column.path)
     is ColumnType.PdfPreview -> getParentPath(column.path)
     is ColumnType.SqlitePreview -> getParentPath(column.path)
