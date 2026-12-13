@@ -63,7 +63,8 @@ enum class ClipboardMode {
 data class NavigationTreeState(
     val id: Long,
     val columns: List<ColumnType>,
-    val selectedIndices: List<Int>
+    val selectedIndices: List<Int>,
+    val graph: NavigationGraphState = navigationGraphFromColumns(columns, selectedIndices)
 )
 
 private data class NavigationTreeSlice(
@@ -108,11 +109,13 @@ class FinderState private constructor(
     ): FinderState {
         val normalizedTrees = navigationTrees.mapIndexed { treeIndex, tree ->
             val root = tree.columns.firstOrNull()
-            if (root == null || root.isPinned == (treeIndex > 0)) {
-                tree
+            val nextColumns = if (root == null || root.isPinned == (treeIndex > 0)) {
+                tree.columns
             } else {
-                tree.copy(columns = listOf(copyColumnPinned(root, treeIndex > 0)) + tree.columns.drop(1))
+                listOf(copyColumnPinned(root, treeIndex > 0)) + tree.columns.drop(1)
             }
+            val nextGraph = mergeNavigationGraphState(tree.graph, nextColumns, tree.selectedIndices)
+            tree.copy(columns = nextColumns, graph = nextGraph)
         }
         return FinderState(normalizedTrees, terminalStates)
     }
@@ -436,10 +439,22 @@ fun closeColumnAndFollowingDependents(
         val retained = when {
             treeIndex != ownerTreeIndex -> tree
             removedTree -> null
-            else -> tree.copy(
-                columns = tree.columns.take(localIndex),
-                selectedIndices = tree.selectedIndices.take(localIndex)
-            )
+            else -> {
+                val closingColumn = tree.columns.getOrNull(localIndex)
+                val nextColumns = tree.columns.take(localIndex)
+                val nextIndices = tree.selectedIndices.take(localIndex)
+                if (closingColumn is ColumnType.Directory) {
+                    val key = navigationGraphKey(closingColumn.path)
+                    val nextGraph = removeNavigationGraphSubtree(tree.graph, key)
+                    tree.copy(
+                        columns = nextColumns,
+                        selectedIndices = nextIndices,
+                        graph = nextGraph
+                    )
+                } else {
+                    tree.copy(columns = nextColumns, selectedIndices = nextIndices)
+                }
+            }
         }
         if (retained != null) {
             retained.columns.indices.forEach { localColumnIndex ->

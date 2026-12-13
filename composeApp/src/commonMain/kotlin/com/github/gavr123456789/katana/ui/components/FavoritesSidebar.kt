@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.github.gavr123456789.katana.data.FinderNavigationMode
 import com.github.gavr123456789.katana.data.WorkspaceState
 import com.github.gavr123456789.katana.models.MountedVolume
 import com.github.gavr123456789.katana.models.favoriteDragAutoScrollDelta
@@ -49,6 +50,8 @@ fun FavoritesSidebar(
     activePath: String,
     workspaces: List<WorkspaceState> = emptyList(),
     activeWorkspaceId: String? = null,
+    navigationMode: FinderNavigationMode = FinderNavigationMode.COLUMNS,
+    onNavigationModeChange: (FinderNavigationMode) -> Unit = {},
     isAvailable: (String) -> Boolean,
     onOpen: (String) -> Unit,
     onOpenAsNewTree: (String) -> Unit,
@@ -144,6 +147,44 @@ fun FavoritesSidebar(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = MaterialTheme.colorScheme.surface,
+                                tonalElevation = 1.dp
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    TextButton(
+                                        onClick = { onNavigationModeChange(FinderNavigationMode.COLUMNS) },
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                        modifier = Modifier.height(26.dp)
+                                    ) {
+                                        Text(
+                                            "Cols",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (navigationMode == FinderNavigationMode.COLUMNS) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = { onNavigationModeChange(FinderNavigationMode.GRAPH) },
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                        modifier = Modifier.height(26.dp)
+                                    ) {
+                                        Text(
+                                            "Graph",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (navigationMode == FinderNavigationMode.GRAPH) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                        )
+                                    }
+                                }
+                            }
                             WithTooltip("Add workspace") {
                                 IconButton(onClick = onAddWorkspace, modifier = Modifier.size(30.dp)) {
                                     Icon(Icons.Filled.Add, contentDescription = "Add workspace", modifier = Modifier.size(18.dp))

@@ -173,7 +173,14 @@ fun DirectoryColumn(
     isLoading: Boolean = false,
     isHeaderVisible: Boolean = true,
     revealItemPath: String? = null,
-    onRevealItemConsumed: () -> Unit = {}
+    onRevealItemConsumed: () -> Unit = {},
+    graphChildPaths: Set<String> = emptySet(),
+    graphChildColors: Map<String, Color> = emptyMap(),
+    onOpenGraphChild: ((FileSystemItem) -> Unit)? = null,
+    rowAnchorScopeKey: String? = null,
+    onGraphRowAnchorChange: ((String, String, Offset?) -> Unit)? = null,
+    isTreeDragEnabled: Boolean = true,
+    onColumnHoverChange: ((Boolean) -> Unit)? = null
 ) {
     val listState = rememberLazyListState()
     var isMouseInsideColumn by remember(columnData.path) { mutableStateOf(false) }
@@ -695,7 +702,7 @@ fun DirectoryColumn(
                 },
                 onHeaderClick = onHeaderClick,
                 onHeaderRightClick = onHeaderRightClick,
-                onTreeDragChanged = onTreeDragChanged,
+                onTreeDragChanged = if (isTreeDragEnabled) onTreeDragChanged else { _, _, _ -> },
                 onCloseColumn = onCloseColumn,
                 onOpenTerminal = onOpenTerminal,
                 onOpenNativeTerminal = onOpenNativeTerminal,
@@ -795,9 +802,20 @@ fun DirectoryColumn(
                     val isSelected = !isSelectionSuppressed && item.path == selectedItem?.path
                     val isMultiSelected = item.path in selectedFiles
                     Box(
-                        modifier = Modifier.onSizeChanged { size ->
-                            rememberItemHeight(item.path, size.height)
-                        }
+                        modifier = Modifier
+                            .onSizeChanged { size ->
+                                rememberItemHeight(item.path, size.height)
+                            }
+                            .onGloballyPositioned { coordinates ->
+                                if (onGraphRowAnchorChange != null && rowAnchorScopeKey != null) {
+                                    val bounds = coordinates.boundsInWindow()
+                                    onGraphRowAnchorChange(
+                                        rowAnchorScopeKey,
+                                        item.path,
+                                        Offset(bounds.right, bounds.center.y)
+                                    )
+                                }
+                            }
                     ) {
                         FileItemRow(
                             fileItem = item,
@@ -811,6 +829,7 @@ fun DirectoryColumn(
                             sizeShare = itemSizeState.shares[item.path],
                             sizeBytes = recursiveItemSizes?.get(item.path),
                             isSizeLoading = itemSizeState.isCalculating && isSizeSortActive,
+                            directoryAccentColor = graphChildColors[item.path].takeIf { item.isDirectory },
                             onFocus = {
                                 focusRequester.requestFocus()
                                 isKeyboardNavigationActive = false
@@ -823,8 +842,46 @@ fun DirectoryColumn(
                             },
                             onDoubleClick = { onItemDoubleClick(item) },
                             onRightClick = { onItemRightClick(item); onActivateDirectory() },
-                            onMiddleClick = { onItemMiddleClick(item) }
+                            onMiddleClick = { onItemMiddleClick(item) },
+                            trailingContent = if (
+                                onOpenGraphChild != null && item.isDirectory
+                            ) {
+                                {
+                                    val isOpen = item.path in graphChildPaths
+                                    IconButton(
+                                        onClick = { onOpenGraphChild(item) },
+                                        modifier = Modifier
+                                            .padding(start = 4.dp)
+                                            .size(dimensions.headerButtonSize)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.ChevronRight,
+                                            contentDescription = if (isOpen) {
+                                                "Open branch again"
+                                            } else {
+                                                "Open branch"
+                                            },
+                                            modifier = Modifier.size(dimensions.headerIconSize),
+                                            tint = if (isOpen) {
+                                                graphChildColors[item.path]
+                                                    ?: MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                        )
+                                    }
+                                }
+                            } else {
+                                {}
+                            }
                         )
+                        if (onGraphRowAnchorChange != null && rowAnchorScopeKey != null) {
+                            DisposableEffect(rowAnchorScopeKey, item.path) {
+                                onDispose {
+                                    onGraphRowAnchorChange(rowAnchorScopeKey, item.path, null)
+                                }
+                            }
+                        }
                     }
                 }
 

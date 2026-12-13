@@ -35,7 +35,29 @@ fun refreshNavigationTreeDirectories(
                 } ?: -1
             }
         }
-        tree.copy(columns = nextColumns, selectedIndices = nextSelectedIndices)
+        val nextGraphNodes = tree.graph.nodes.map { node ->
+            if (normalizeDirectoryListingPath(node.path) !in normalizedPaths) {
+                node
+            } else {
+                val selectedPath = node.columnData.items.getOrNull(node.selectedIndex)?.path
+                val items = sortItems(
+                    listDirectory(node.path),
+                    node.columnData.sortType,
+                    node.columnData.sortOrder
+                )
+                node.copy(
+                    columnData = node.columnData.copy(items = items),
+                    selectedIndex = selectedPath?.let { path ->
+                        items.indexOfFirst { it.path == path }
+                    } ?: -1
+                )
+            }
+        }
+        tree.copy(
+            columns = nextColumns,
+            selectedIndices = nextSelectedIndices,
+            graph = tree.graph.copy(nodes = nextGraphNodes)
+        )
     }
     return state.copyWithNavigationTrees(nextTrees)
 }

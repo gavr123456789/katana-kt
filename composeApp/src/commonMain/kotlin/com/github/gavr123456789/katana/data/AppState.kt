@@ -14,6 +14,27 @@ data class AppState(
 )
 
 @Serializable
+enum class FinderNavigationMode {
+    COLUMNS,
+    GRAPH
+}
+
+@Serializable
+data class SavedNavigationGraphNode(
+    val path: String,
+    val parentPath: String? = null,
+    val childPaths: List<String> = emptyList(),
+    val selectedItemPath: String? = null
+)
+
+@Serializable
+data class SavedNavigationGraph(
+    val treeId: Long,
+    val activePath: String? = null,
+    val nodes: List<SavedNavigationGraphNode> = emptyList()
+)
+
+@Serializable
 data class WorkspaceState(
     val id: String,
     val name: String,
@@ -37,7 +58,9 @@ data class SessionState(
     val selectionAnchor: SelectionAnchor? = null,
     val activeTreeIndex: Int? = null,
     val activeTreeId: Long? = null,
-    val expandedPreviewTreeId: Long? = null
+    val expandedPreviewTreeId: Long? = null,
+    val navigationMode: FinderNavigationMode = FinderNavigationMode.COLUMNS,
+    val navigationGraphs: List<SavedNavigationGraph> = emptyList()
 )
 
 @Serializable

@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.NoteAdd
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -57,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import com.github.gavr123456789.katana.data.AppState
 import com.github.gavr123456789.katana.data.AppSettings
 import com.github.gavr123456789.katana.data.DirectorySortPreference
+import com.github.gavr123456789.katana.data.FinderNavigationMode
 import com.github.gavr123456789.katana.data.KatanaDatabase
 import com.github.gavr123456789.katana.data.MediaProgress
 import com.github.gavr123456789.katana.data.SavedColumnType
@@ -139,7 +141,12 @@ private data class WorkspaceSnapshot(
     val columnStripLeftInWindow: Float,
     val columnStripRightInWindow: Float,
     val directoryScrollProgress: Map<String, ColumnScrollIndicator>,
-    val directoryScrollControllers: Map<String, (Float) -> Unit>
+    val directoryScrollControllers: Map<String, (Float) -> Unit>,
+    val navigationMode: FinderNavigationMode,
+    val graphSortBarNode: Pair<Long, String>?,
+    val graphTargetNode: Pair<Long, String>?,
+    val graphRequestedFocusNode: Pair<Long, String>?,
+    val graphRequestedFocusFirstItem: Boolean
 )
 
 private fun restoredColumnWidthOverrides(session: SessionState?): Map<String, Float> =
@@ -450,6 +457,14 @@ fun ColumnFinder(
     var requestedKeyboardFocusFirstItem by remember { mutableStateOf(false) }
     var requestedKeyboardFocusPreviewIdentity by remember { mutableStateOf<NavigationColumnIdentity?>(null) }
     var requestedKeyboardFocusReaderStage by remember { mutableStateOf<ReaderFocusStage?>(null) }
+    var navigationMode by remember {
+        mutableStateOf(startupActiveSession?.navigationMode ?: FinderNavigationMode.COLUMNS)
+    }
+    val graphCameras = remember { mutableStateMapOf<String, GraphCameraState>() }
+    var graphSortBarNode by remember { mutableStateOf<Pair<Long, String>?>(null) }
+    var graphTargetNode by remember { mutableStateOf<Pair<Long, String>?>(null) }
+    var graphRequestedFocusNode by remember { mutableStateOf<Pair<Long, String>?>(null) }
+    var graphRequestedFocusFirstItem by remember { mutableStateOf(false) }
     var focusedDirectoryPath by remember {
         val savedActiveDirectoryPath = startupActiveSession?.activeDirectoryPath
         mutableStateOf(
@@ -741,7 +756,9 @@ fun ColumnFinder(
         selectedPaths = selectedFiles,
         selectionAnchor = selectionAnchor,
         activeTreeIndex = savedActiveTreeIndex,
-        activeTreeId = savedActiveTreeId
+        activeTreeId = savedActiveTreeId,
+        navigationMode = navigationMode,
+        navigationGraphs = savedNavigationGraphsFromFinderState(state)
     )
     val latestSessionSnapshot = remember { mutableStateOf(currentSessionSnapshot) }
     SideEffect { latestSessionSnapshot.value = currentSessionSnapshot }
@@ -780,7 +797,8 @@ fun ColumnFinder(
         focusedTreeId,
         selectedFiles,
         selectionAnchor,
-        columnWidthOverrides
+        columnWidthOverrides,
+        navigationMode
     ) {
         delay(350.milliseconds)
         val sessionSnapshot = latestSessionSnapshot.value
@@ -1388,9 +1406,11 @@ fun ColumnFinder(
             selectionAnchor = file?.let { SelectionAnchor(directoryPath, it.path) }
         }
     }
-    val openDirectoryPaths = state.columns
-        .filterIsInstance<ColumnType.Directory>()
-        .mapTo(linkedSetOf()) { it.data.path }
+    val openDirectoryPaths = state.navigationTrees
+        .flatMap { tree ->
+            tree.graph.nodes.map { it.path } + tree.columns.filterIsInstance<ColumnType.Directory>().map { it.data.path }
+        }
+        .mapTo(linkedSetOf()) { it }
 
     LaunchedEffect(openDirectoryPaths) {
         if (openDirectoryPaths.isEmpty()) return@LaunchedEffect
@@ -1634,6 +1654,11 @@ fun ColumnFinder(
         directoryScrollProgress = emptyMap()
         directoryScrollControllers = emptyMap()
         recursiveDirectorySizeCache = emptyMap()
+        navigationMode = targetSession?.navigationMode ?: FinderNavigationMode.COLUMNS
+        graphSortBarNode = null
+        graphTargetNode = null
+        graphRequestedFocusNode = null
+        graphRequestedFocusFirstItem = false
         focusedTreeId = restoredActiveNavigationTreeId(
             state = targetState,
             savedTreeId = targetSession?.activeTreeId,
@@ -1681,7 +1706,12 @@ fun ColumnFinder(
             columnStripLeftInWindow = columnStripLeftInWindow,
             columnStripRightInWindow = columnStripRightInWindow,
             directoryScrollProgress = directoryScrollProgress,
-            directoryScrollControllers = directoryScrollControllers
+            directoryScrollControllers = directoryScrollControllers,
+            navigationMode = navigationMode,
+            graphSortBarNode = graphSortBarNode,
+            graphTargetNode = graphTargetNode,
+            graphRequestedFocusNode = graphRequestedFocusNode,
+            graphRequestedFocusFirstItem = graphRequestedFocusFirstItem
         )
     }
 
@@ -1723,6 +1753,11 @@ fun ColumnFinder(
         columnStripRightInWindow = snapshot.columnStripRightInWindow
         directoryScrollProgress = snapshot.directoryScrollProgress
         directoryScrollControllers = snapshot.directoryScrollControllers
+        navigationMode = snapshot.navigationMode
+        graphSortBarNode = snapshot.graphSortBarNode
+        graphTargetNode = snapshot.graphTargetNode
+        graphRequestedFocusNode = snapshot.graphRequestedFocusNode
+        graphRequestedFocusFirstItem = snapshot.graphRequestedFocusFirstItem
     }
 
     fun restoreWorkspace(workspaceId: String) {
@@ -2323,6 +2358,8 @@ fun ColumnFinder(
                     activePath = activePath,
                     workspaces = workspaces,
                     activeWorkspaceId = activeWorkspaceId,
+                    navigationMode = navigationMode,
+                    onNavigationModeChange = { mode -> navigationMode = mode },
                     isAvailable = fileSystemProvider::isDirectory,
                     onOpen = openDirectoryRoot,
                     onOpenAsNewTree = { path -> openDirectory(path, true) },
@@ -2379,6 +2416,7 @@ fun ColumnFinder(
                 val treeCount = state.navigationTrees.size
                 val totalTreeGaps = treeGap * (treeCount - 1).coerceAtLeast(0)
                 val availableWidth = (maxWidth - (containerPadding * 2) - totalTreeGaps).coerceAtLeast(0.dp)
+                val graphViewportWidth = (maxWidth - containerPadding * 2).coerceAtLeast(0.dp)
 
                 // Match Godot's preview panel width, including its 320 dp minimum.
                 val expandedWidth = expandedPreviewWidthDp(availableWidth.value).dp
@@ -2633,8 +2671,10 @@ fun ColumnFinder(
                             columnStripRightInWindow = bounds.right
                         }
                 ) {
-                    Row(
-                        modifier = Modifier
+                    val linearColumnsModifier = if (navigationMode == FinderNavigationMode.GRAPH) {
+                        Modifier.fillMaxSize()
+                    } else {
+                        Modifier
                             .fillMaxSize()
                             .horizontalScroll(scrollState, enabled = false)
                             .pointerInput(scrollState, horizontalWheelScalePx) {
@@ -2694,8 +2734,469 @@ fun ColumnFinder(
                                     }
                                 }
                             }
+                    }
+                    Row(
+                        modifier = linearColumnsModifier
                             .padding(containerPadding)
                     ) {
+                    if (navigationMode == FinderNavigationMode.GRAPH) {
+                        val graphCameraState = remember(activeWorkspaceId) {
+                            mutableStateOf(graphCameras[activeWorkspaceId] ?: GraphCameraState())
+                        }
+                        SideEffect {
+                            graphCameras[activeWorkspaceId] = graphCameraState.value
+                        }
+                        val activeGraphTail = state.navigationTrees
+                            .firstOrNull { tree -> tree.id == focusedTreeId }
+                            ?.graph?.activeKey
+                            ?.let { key -> state.navigationTrees.firstOrNull { tree -> tree.id == focusedTreeId }?.graph?.node(key)?.tailColumns }
+                            .orEmpty()
+                            .ifEmpty {
+                                state.navigationTrees.firstOrNull { tree -> tree.id == focusedTreeId }
+                                    ?.graph?.nodes
+                                    ?.firstOrNull { it.tailColumns.isNotEmpty() }
+                                    ?.tailColumns
+                                    .orEmpty()
+                            }
+                        val activeTailColumn = activeGraphTail.lastOrNull()
+
+                        fun applyGraphSelection(fileItem: FileSystemItem, additive: Boolean, rangeSelect: Boolean) {
+                            val update = applySelectionGesture(
+                                currentPaths = selectedFiles,
+                                anchor = selectionAnchor,
+                                directoryPath = getParentPath(fileItem.path),
+                                targetPath = fileItem.path,
+                                orderedPaths = emptyList(),
+                                additive = additive,
+                                rangeSelect = rangeSelect
+                            )
+                            selectedFiles = update.selectedPaths
+                            selectionAnchor = update.anchor
+                            isActionBarVisible = selectedFiles.isNotEmpty()
+                        }
+
+                        GraphFinderView(
+                            state = state,
+                            dimensions = dimensions,
+                            viewportWidth = graphViewportWidth,
+                            fileSystemProvider = fileSystemProvider,
+                            cachedRecursiveDirectorySizes = recursiveDirectorySizeCache,
+                            onRecursiveDirectorySizesCalculated = { calculatedSizes ->
+                                recursiveDirectorySizeCache = recursiveDirectorySizeCache + calculatedSizes
+                            },
+                            selectedFiles = selectedFiles,
+                            fileShortcutsEnabled = fileShortcutsEnabled,
+                            onFileShortcut = handleFileShortcut,
+                            onTreeShortcut = { treeIndex ->
+                                val tree = state.navigationTrees.getOrNull(treeIndex) ?: return@GraphFinderView false
+                                focusedTreeId = tree.id
+                                val rootKey = tree.graph.nodes.firstOrNull { it.parentKey == null }?.key
+                                if (rootKey != null) {
+                                    graphRequestedFocusNode = tree.id to rootKey
+                                    graphRequestedFocusFirstItem = true
+                                }
+                                true
+                            },
+                            sortBarNode = graphSortBarNode,
+                            targetNode = graphTargetNode,
+                            requestedFocusNode = graphRequestedFocusNode,
+                            requestedFocusFirstItem = graphRequestedFocusFirstItem,
+                            focusedTreeId = focusedTreeId,
+                            collapsedGroupTitles = state.navigationTrees
+                                .flatMap { tree -> tree.graph.nodes }
+                                .mapNotNull { node ->
+                                    val titles = settings.collapsedDirectoryGroups[node.path]
+                                        .orEmpty()[node.columnData.sortType.name]
+                                        .orEmpty()
+                                        .toSet()
+                                    if (titles.isEmpty()) null else node.path to titles
+                                }
+                                .toMap(),
+                            camera = graphCameraState,
+                            onCameraChange = { graphCameraState.value = it },
+                            onOpenChild = { treeId, nodeKey, item, fromKeyboard ->
+                                val transition = openNavigationGraphChild(
+                                    state = state,
+                                    treeId = treeId,
+                                    sourceNodeKey = nodeKey,
+                                    itemPath = item.path,
+                                    fromKeyboard = fromKeyboard,
+                                    loadDirectory = { path ->
+                                        loadColumnWithSavedSort(
+                                            path,
+                                            directoryListingCache,
+                                            settings.directorySortPreferences
+                                        )
+                                    }
+                                ) ?: return@GraphFinderView
+                                selectionAnchor = SelectionAnchor(
+                                    transition.state.navigationTrees
+                                        .firstOrNull { it.id == treeId }
+                                        ?.graph?.node(nodeKey)?.path.orEmpty(),
+                                    item.path
+                                )
+                                requestFinderState(transition.state) {
+                                    focusedTreeId = treeId
+                                    focusedDirectoryPath = if (item.isDirectory) item.path else getParentPath(item.path)
+                                    graphTargetNode = if (transition.isDirectory) transition.childNodeKey?.let { treeId to it } else null
+                                    if (transition.isDirectory) {
+                                        graphRequestedFocusNode = transition.childNodeKey?.let { treeId to it }
+                                        graphRequestedFocusFirstItem = fromKeyboard
+                                    }
+                                }
+                            },
+                            onActivateNode = { treeId, nodeKey ->
+                                activateNavigationGraphNode(state, treeId, nodeKey)?.let { nextState ->
+                                    requestFinderState(nextState) {
+                                        focusedTreeId = treeId
+                                        focusedDirectoryPath = nextState.navigationTrees
+                                            .firstOrNull { it.id == treeId }
+                                            ?.graph?.node(nodeKey)?.path
+                                        graphTargetNode = treeId to nodeKey
+                                    }
+                                }
+                            },
+                            onCloseNode = { treeId, nodeKey ->
+                                closeNavigationGraphNode(state, treeId, nodeKey)?.let { nextState ->
+                                    val nextFocusedTreeId = focusedTreeId?.takeIf { treeId ->
+                                        nextState.navigationTrees.any { it.id == treeId }
+                                    } ?: nextState.navigationTrees.firstOrNull()?.id
+                                    requestFinderState(nextState) {
+                                        focusedTreeId = nextFocusedTreeId
+                                        focusedDirectoryPath = nextFocusedTreeId?.let { id ->
+                                            nextState.navigationTrees.firstOrNull { it.id == id }
+                                                ?.graph?.activeKey
+                                                ?.let { key -> nextState.navigationTrees.firstOrNull { it.id == id }?.graph?.node(key)?.path }
+                                        }
+                                        graphRequestedFocusNode = null
+                                    }
+                                }
+                            },
+                            onOpenTerminal = { treeId, nodeKey ->
+                                openNavigationGraphTerminal(state, treeId, nodeKey)?.let { transition ->
+                                    requestFinderState(transition.state) {
+                                        focusedTreeId = treeId
+                                    }
+                                }
+                            },
+                            onOpenNativeTerminal = ::openNativeTerminal,
+                            onToggleSortBar = { treeId, nodeKey ->
+                                val nodeKeyPair = treeId to nodeKey
+                                graphSortBarNode = if (graphSortBarNode == nodeKeyPair) null else nodeKeyPair
+                            },
+                            onSortChange = { treeId, nodeKey, sortType ->
+                                sortNavigationGraphNode(
+                                    state = state,
+                                    treeId = treeId,
+                                    nodeKey = nodeKey,
+                                    sortType = sortType,
+                                    loadDirectory = { path ->
+                                        loadColumnWithSavedSort(
+                                            path,
+                                            directoryListingCache,
+                                            settings.directorySortPreferences
+                                        )
+                                    }
+                                )?.let { transition ->
+                                    val preference = DirectorySortPreference(transition.sortType, transition.sortOrder)
+                                    val nextPreferences = settings.directorySortPreferences + (transition.path to preference)
+                                    if (nextPreferences != settings.directorySortPreferences) {
+                                        persistSettings(settings.copy(directorySortPreferences = nextPreferences))
+                                    }
+                                    requestFinderState(transition.state)
+                                }
+                            },
+                            onKeyboardFocusGained = { treeId, nodeKey, path ->
+                                focusedTreeId = treeId
+                                focusedDirectoryPath = path
+                                graphTargetNode = treeId to nodeKey
+                            },
+                            onKeyboardFocusRequestConsumed = {
+                                graphRequestedFocusNode = null
+                                graphRequestedFocusFirstItem = false
+                            },
+                            onSelectionClick = { item, additive, rangeSelect ->
+                                applyGraphSelection(item, additive, rangeSelect)
+                            },
+                            onRightClick = { item ->
+                                applyGraphSelection(item, additive = true, rangeSelect = false)
+                            },
+                            onSelectAll = { paths ->
+                                selectedFiles = selectAllPaths(paths)
+                                isActionBarVisible = selectedFiles.isNotEmpty()
+                            },
+                            onClearSelection = {
+                                selectedFiles = emptySet()
+                                selectionAnchor = null
+                                isActionBarVisible = false
+                            },
+                            onCollapsedGroupTitlesChange = { path, titles ->
+                                val nextGroups = updateCollapsedDirectoryGroups(
+                                    settings.collapsedDirectoryGroups,
+                                    path,
+                                    settings.directorySortPreferences[path]?.sortType?.name ?: SortType.NAME.name,
+                                    titles
+                                )
+                                if (nextGroups != settings.collapsedDirectoryGroups) {
+                                    persistSettings(settings.copy(collapsedDirectoryGroups = nextGroups))
+                                }
+                            },
+                            hasTail = activeTailColumn != null,
+                            tailContent = {
+                                activeTailColumn?.let { tailColumn ->
+                                    val tailIndex = state.columns.indexOf(tailColumn)
+                                    val tailIdentity = if (tailIndex >= 0) {
+                                        navigationColumnIdentityForColumn(state, tailIndex)
+                                    } else null
+                                    val closeTail: () -> Unit = {
+                                        val identity = tailIdentity
+                                        if (identity != null) {
+                                            val transition = closeColumnAndFollowingDependents(state, identity)
+                                            if (transition != null) {
+                                                requestFinderState(transition.state) {
+                                                    graphRequestedFocusNode = null
+                                                }
+                                            }
+                                        }
+                                    }
+                                    when (tailColumn) {
+                                        is ColumnType.Terminal -> {
+                                            val session = tailIdentity?.let { identity ->
+                                                terminalSessions.visibleSession(activeWorkspaceId, identity)
+                                            }
+                                            if (session != null) {
+                                                LocalTerminalColumn(
+                                                    session = session,
+                                                    dimensions = dimensions,
+                                                    shape = MaterialTheme.shapes.medium,
+                                                    onClose = {
+                                                        tailIdentity?.let { identity ->
+                                                            terminalSessions.discardVisible(activeWorkspaceId, identity)
+                                                        }
+                                                        closeTail()
+                                                    }
+                                                )
+                                            }
+                                        }
+                                        is ColumnType.TextEditor -> TextEditorColumn(
+                                            path = tailColumn.path,
+                                            fileName = tailColumn.fileName,
+                                            fileSystemProvider = fileSystemProvider,
+                                            isToolBarVisible = false,
+                                            dimensions = dimensions,
+                                            shape = MaterialTheme.shapes.medium,
+                                            draft = textEditorDrafts[tailColumn.path],
+                                            savedMediaProgress = mediaProgress,
+                                            onMediaProgressChanged = recordMediaProgress,
+                                            treeIndex = state.navigationTrees.indexOfFirst { it.id == focusedTreeId },
+                                            onTreeDragChanged = { _, _, _ -> },
+                                            onDraftChange = updateTextEditorDraft,
+                                            onSaveDraft = saveTextEditorDraft,
+                                            onCloseRequest = closeTail,
+                                            onHeaderRightClick = {},
+                                            onExpandClick = {},
+                                            keyboardShortcutsEnabled = fileShortcutsEnabled
+                                        )
+                                        is ColumnType.ImagePreview -> ImagePreviewColumn(
+                                            imagePath = tailColumn.path,
+                                            fileName = tailColumn.fileName,
+                                            preloadImagePaths = emptyList(),
+                                            isToolBarVisible = false,
+                                            isExpanded = false,
+                                            isTargetSelected = true,
+                                            dimensions = dimensions,
+                                            shape = MaterialTheme.shapes.medium,
+                                            treeIndex = state.navigationTrees.indexOfFirst { it.id == focusedTreeId },
+                                            onTreeDragChanged = { _, _, _ -> },
+                                            onHeaderClick = {},
+                                            onHeaderRightClick = {},
+                                            canNavigatePrevious = false,
+                                            canNavigateNext = false,
+                                            onNavigatePrevious = {},
+                                            onNavigateNext = {},
+                                            shouldRequestKeyboardFocus = false,
+                                            onKeyboardFocusRequestConsumed = {},
+                                            onExpandClick = {},
+                                            onCloseRequest = closeTail,
+                                            onDeleteRequest = {},
+                                            keyboardShortcutsEnabled = fileShortcutsEnabled,
+                                            readImageBytes = { path -> fileSystemProvider.readBytes(path) }
+                                        )
+                                        is ColumnType.AudioPreview, is ColumnType.VideoPreview -> {
+                                            val mediaSession = tailIdentity?.let { identity ->
+                                                mediaPlayback.preview(activeWorkspaceId, identity)
+                                            }
+                                            if (mediaSession != null) KiteMediaPreviewColumn(
+                                                session = mediaSession,
+                                                fileSystemProvider = fileSystemProvider,
+                                                autoNextEnabled = settings.audioAutoNextEnabled,
+                                                onToggleAutoNext = toggleAudioAutoNext,
+                                                isTargetSelected = true,
+                                                dimensions = dimensions,
+                                                shape = MaterialTheme.shapes.medium,
+                                                treeIndex = state.navigationTrees.indexOfFirst { it.id == focusedTreeId },
+                                                onTreeDragChanged = { _, _, _ -> },
+                                                canNavigatePrevious = false,
+                                                canNavigateNext = false,
+                                                onNavigatePrevious = {},
+                                                onNavigateNext = {},
+                                                shouldRequestKeyboardFocus = false,
+                                                onKeyboardFocusRequestConsumed = {},
+                                                onHeaderClick = {},
+                                                onHeaderRightClick = {},
+                                                onExpandClick = {},
+                                                onCloseRequest = closeTail,
+                                                onDeleteRequest = {},
+                                                keyboardShortcutsEnabled = fileShortcutsEnabled
+                                            )
+                                        }
+                                        is ColumnType.NotesPreview -> NotesPreviewColumn(
+                                            path = tailColumn.path,
+                                            fileName = tailColumn.fileName,
+                                            fileSystemProvider = fileSystemProvider,
+                                            isExpanded = false,
+                                            isTargetSelected = true,
+                                            dimensions = dimensions,
+                                            shape = MaterialTheme.shapes.medium,
+                                            treeIndex = state.navigationTrees.indexOfFirst { it.id == focusedTreeId },
+                                            onTreeDragChanged = { _, _, _ -> },
+                                            onHeaderClick = {},
+                                            onHeaderRightClick = {},
+                                            onExpandClick = {},
+                                            onCloseRequest = closeTail,
+                                            onShowFiles = {},
+                                            shouldRequestKeyboardFocus = false,
+                                            onKeyboardFocusRequestConsumed = {},
+                                            keyboardShortcutsEnabled = fileShortcutsEnabled
+                                        )
+                                        is ColumnType.PdfPreview, is ColumnType.EpubPreview -> PdfPreviewColumn(
+                                            path = tailColumn.path,
+                                            fileName = getFileName(tailColumn.path),
+                                            fileSystemProvider = fileSystemProvider,
+                                            isExpanded = false,
+                                            isTargetSelected = true,
+                                            dimensions = dimensions,
+                                            shape = MaterialTheme.shapes.medium,
+                                            treeIndex = state.navigationTrees.indexOfFirst { it.id == focusedTreeId },
+                                            onTreeDragChanged = { _, _, _ -> },
+                                            onHeaderClick = {},
+                                            onHeaderRightClick = {},
+                                            onExpandClick = {},
+                                            onCloseRequest = closeTail,
+                                            onDeleteRequest = {},
+                                            shouldRequestKeyboardFocus = false,
+                                            onKeyboardFocusRequestConsumed = {},
+                                            keyboardShortcutsEnabled = fileShortcutsEnabled,
+                                            savedMediaProgress = mediaProgress,
+                                            onMediaProgressChanged = recordMediaProgress
+                                        )
+                                        is ColumnType.SqlitePreview -> SqlitePreviewColumn(
+                                            path = tailColumn.path,
+                                            fileName = tailColumn.fileName,
+                                            isExpanded = false,
+                                            isTargetSelected = true,
+                                            dimensions = dimensions,
+                                            shape = MaterialTheme.shapes.medium,
+                                            treeIndex = state.navigationTrees.indexOfFirst { it.id == focusedTreeId },
+                                            onTreeDragChanged = { _, _, _ -> },
+                                            onHeaderClick = {},
+                                            onHeaderRightClick = {},
+                                            onExpandClick = {},
+                                            onCloseRequest = closeTail,
+                                            onDeleteRequest = {},
+                                            shouldRequestKeyboardFocus = false,
+                                            onKeyboardFocusRequestConsumed = {},
+                                            keyboardShortcutsEnabled = fileShortcutsEnabled,
+                                            isEditorTarget = tailColumn.path == activeSqlitePath,
+                                            onEditorStateChanged = { nextSqliteState ->
+                                                if (nextSqliteState.path in state.columns.map { (it as? ColumnType.SqlitePreview)?.path }) {
+                                                    sqliteEditorState = nextSqliteState
+                                                }
+                                            },
+                                            editorRequest = sqliteEditorRequest,
+                                            onEditorActionHandled = { id ->
+                                                if (sqliteEditorRequest?.id == id) sqliteEditorRequest = null
+                                            }
+                                        )
+                                        is ColumnType.StructuredPreview -> StructuredTreePreviewColumn(
+                                            format = tailColumn.format,
+                                            path = tailColumn.path,
+                                            fileName = tailColumn.fileName,
+                                            readText = fileSystemProvider::readText,
+                                            writeText = fileSystemProvider::writeText,
+                                            isExpanded = false,
+                                            isTargetSelected = true,
+                                            dimensions = dimensions,
+                                            shape = MaterialTheme.shapes.medium,
+                                            treeIndex = state.navigationTrees.indexOfFirst { it.id == focusedTreeId },
+                                            onTreeDragChanged = { _, _, _ -> },
+                                            onHeaderClick = {},
+                                            onHeaderRightClick = {},
+                                            onExpandClick = {},
+                                            onCloseRequest = closeTail,
+                                            onDeleteRequest = {},
+                                            shouldRequestKeyboardFocus = false,
+                                            onKeyboardFocusRequestConsumed = {},
+                                            keyboardShortcutsEnabled = fileShortcutsEnabled,
+                                            onKeyboardFocusedItemChanged = {},
+                                            onOpenStructuredItem = { item, fromKeyboard ->
+                                                val identity = tailIdentity
+                                                if (identity != null) {
+                                                    openStructuredItemTransition(
+                                                        state = state,
+                                                        sourceIdentity = identity,
+                                                        itemPath = item.path,
+                                                        fromKeyboard = fromKeyboard,
+                                                        readText = fileSystemProvider::readText
+                                                    )?.let { transition ->
+                                                        requestFinderState(transition.state)
+                                                    }
+                                                }
+                                            }
+                                        )
+                                        else -> Surface(
+                                            modifier = Modifier.fillMaxSize(),
+                                            shape = MaterialTheme.shapes.medium,
+                                            color = MaterialTheme.colorScheme.surface,
+                                            tonalElevation = 2.dp
+                                        ) {
+                                            Column {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = tailColumn.path,
+                                                        modifier = Modifier.weight(1f),
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        maxLines = 1,
+                                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                                    )
+                                                    IconButton(onClick = closeTail) {
+                                                        Icon(
+                                                            Icons.Filled.Close,
+                                                            contentDescription = "Close preview"
+                                                        )
+                                                    }
+                                                }
+                                                HorizontalDivider()
+                                                Box(
+                                                    modifier = Modifier.fillMaxSize().padding(16.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(
+                                                        text = "Preview keeps this branch open",
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        )
+                    } else {
                     val displayColumns = finderColumnPresentations(
                         state,
                         keyboardFolderPreviewTarget,
@@ -3893,6 +4394,7 @@ fun ColumnFinder(
 
                     }
                     Spacer(Modifier.width(expansionScrollAllowance))
+                    }
                     }
                     activeTreeDrag?.let { (_, pointerX) ->
                         val dropIndicatorColor = MaterialTheme.colorScheme.primary

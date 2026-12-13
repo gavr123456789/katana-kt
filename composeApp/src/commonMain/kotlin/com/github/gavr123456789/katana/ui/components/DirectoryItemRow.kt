@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -51,23 +52,26 @@ fun FileItemRow(
     sizeShare: Float? = null,
     sizeBytes: Long? = null,
     isSizeLoading: Boolean = false,
+    directoryAccentColor: Color? = null,
     onFocus: () -> Unit,
     onClick: (Boolean, Boolean) -> Unit,
     onDoubleClick: () -> Unit,
     onRightClick: () -> Unit,
-    onMiddleClick: () -> Unit = {}
+    onMiddleClick: () -> Unit = {},
+    trailingContent: @Composable RowScope.() -> Unit = {}
 ) {
     val animatedSizeShare by animateFloatAsState(
         targetValue = sizeShare?.coerceIn(0f, 1f) ?: 0f,
         animationSpec = tween(420)
     )
     // keyboard focus wins over selection colors so arrow navigation stays visible
+    val accentBackground = directoryAccentColor?.copy(alpha = 0.16f)
     val backgroundColor = when {
         isSelected && isKeyboardFocused -> Color(0xFF5A3038)
         isKeyboardFocused -> MaterialTheme.colorScheme.tertiaryContainer
         isMultiSelected -> MaterialTheme.colorScheme.secondaryContainer
         isSelected -> MaterialTheme.colorScheme.primaryContainer
-        else -> Color.Transparent
+        else -> accentBackground ?: Color.Transparent
     }
     val sizeBarColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
     val rowTextColor = when {
@@ -75,6 +79,7 @@ fun FileItemRow(
         isKeyboardFocused -> MaterialTheme.colorScheme.onTertiaryContainer
         isMultiSelected -> MaterialTheme.colorScheme.onSecondaryContainer
         isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
+        directoryAccentColor != null -> directoryAccentColor
         fileItem.isDirectory -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.onSurface
     }
@@ -91,9 +96,17 @@ fun FileItemRow(
             .fillMaxWidth()
             .background(backgroundColor)
             .drawBehind {
+                directoryAccentColor?.let { accent ->
+                    drawRect(
+                        color = accent,
+                        topLeft = Offset.Zero,
+                        size = androidx.compose.ui.geometry.Size(4.dp.toPx(), size.height)
+                    )
+                }
                 if (animatedSizeShare > 0f) {
                     drawRect(
                         color = sizeBarColor,
+                        topLeft = Offset(4.dp.toPx(), 0f),
                         size = androidx.compose.ui.geometry.Size(size.width * animatedSizeShare, size.height)
                     )
                 }
@@ -185,6 +198,7 @@ fun FileItemRow(
                         isKeyboardFocused -> MaterialTheme.colorScheme.onTertiaryContainer
                         isMultiSelected -> MaterialTheme.colorScheme.onSecondaryContainer
                         isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
+                        directoryAccentColor != null -> directoryAccentColor
                         fileItem.isDirectory -> MaterialTheme.colorScheme.primary
                         else -> MaterialTheme.colorScheme.onSurface
                     }
@@ -234,6 +248,7 @@ fun FileItemRow(
                     color = rowTextColor.copy(alpha = 0.8f)
                 )
             }
+            trailingContent()
         }
         if (isSizeLoading) {
             LinearProgressIndicator(

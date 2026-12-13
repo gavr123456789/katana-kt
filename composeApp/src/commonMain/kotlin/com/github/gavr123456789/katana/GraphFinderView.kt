@@ -1,0 +1,440 @@
+package com.github.gavr123456789.katana
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isMetaPressed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.github.gavr123456789.katana.models.*
+import com.github.gavr123456789.katana.ui.UiDimensions
+import com.github.gavr123456789.katana.ui.components.DirectoryColumn
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+
+data class GraphCameraState(
+    val offset: Offset = Offset.Zero,
+    val zoom: Float = 1f
+)
+
+
+private fun rgbToHsv(color: Color): FloatArray {
+    val red = color.red.coerceIn(0f, 1f)
+    val green = color.green.coerceIn(0f, 1f)
+    val blue = color.blue.coerceIn(0f, 1f)
+    val maxValue = maxOf(red, green, blue)
+    val minValue = minOf(red, green, blue)
+    val delta = maxValue - minValue
+    val hue = when {
+        delta == 0f -> 0f
+        maxValue == red -> 60f * (((green - blue) / delta) % 6f)
+        maxValue == green -> 60f * (((blue - red) / delta) + 2f)
+        else -> 60f * (((red - green) / delta) + 4f)
+    }.let { if (it < 0f) it + 360f else it }
+    val saturation = if (maxValue == 0f) 0f else delta / maxValue
+    return floatArrayOf(hue, saturation, maxValue)
+}
+
+private fun hsvToColor(hue: Float, saturation: Float, value: Float): Color {
+    val chroma = value * saturation
+    val hp = ((hue % 360f) + 360f) % 360f / 60f
+    val x = chroma * (1f - kotlin.math.abs(hp % 2f - 1f))
+    val rgb = when (hp.toInt()) {
+        0 -> Triple(chroma, x, 0f)
+        1 -> Triple(x, chroma, 0f)
+        2 -> Triple(0f, chroma, x)
+        3 -> Triple(0f, x, chroma)
+        4 -> Triple(x, 0f, chroma)
+        else -> Triple(chroma, 0f, x)
+    }
+    val minimum = value - chroma
+    return Color(
+        red = rgb.first + minimum,
+        green = rgb.second + minimum,
+        blue = rgb.third + minimum,
+        alpha = 1f
+    )
+}
+
+private fun navigationGraphEdgeColors(primary: Color): List<Color> {
+    val hsv = rgbToHsv(primary)
+    val hueOffsets = listOf(
+        0f,
+        18f,
+        -18f,
+        36f,
+        -36f,
+        60f,
+        -60f,
+        90f,
+        -90f,
+        120f
+    )
+    return hueOffsets.mapIndexed { index, offset ->
+        if (index == 0) {
+            primary
+        } else {
+            val saturation = (hsv[1].coerceIn(0.52f, 0.76f) + index * 0.012f).coerceAtMost(0.82f)
+            val value = (hsv[2].coerceIn(0.62f, 0.80f) - index * 0.008f).coerceAtLeast(0.54f)
+            hsvToColor(hsv[0] + offset, saturation, value)
+        }
+    }
+}
+
+private const val MIN_GRAPH_ZOOM = 0.5f
+private const val MAX_GRAPH_ZOOM = 1.8f
+
+@Composable
+fun GraphFinderView(
+    state: FinderState,
+    dimensions: UiDimensions,
+    viewportWidth: Dp,
+    fileSystemProvider: FileSystemProvider,
+    cachedRecursiveDirectorySizes: Map<String, Long>,
+    onRecursiveDirectorySizesCalculated: (Map<String, Long>) -> Unit,
+    selectedFiles: Set<String>,
+    fileShortcutsEnabled: Boolean,
+    onFileShortcut: (FileKeyboardCommand) -> Unit,
+    onTreeShortcut: (Int) -> Boolean,
+    sortBarNode: Pair<Long, String>?,
+    targetNode: Pair<Long, String>?,
+    requestedFocusNode: Pair<Long, String>?,
+    requestedFocusFirstItem: Boolean,
+    focusedTreeId: Long?,
+    collapsedGroupTitles: Map<String, Set<String>>,
+    camera: MutableState<GraphCameraState>,
+    onCameraChange: (GraphCameraState) -> Unit,
+    onOpenChild: (Long, String, FileSystemItem, Boolean) -> Unit,
+    onActivateNode: (Long, String) -> Unit,
+    onCloseNode: (Long, String) -> Unit,
+    onOpenTerminal: (Long, String) -> Unit,
+    onOpenNativeTerminal: (String) -> Unit,
+    onToggleSortBar: (Long, String) -> Unit,
+    onSortChange: (Long, String, SortType) -> Unit,
+    onKeyboardFocusGained: (Long, String, String) -> Unit,
+    onKeyboardFocusRequestConsumed: () -> Unit,
+    onSelectionClick: (FileSystemItem, Boolean, Boolean) -> Unit,
+    onRightClick: (FileSystemItem) -> Unit,
+    onSelectAll: (List<String>) -> Unit,
+    onClearSelection: () -> Unit,
+    onCollapsedGroupTitlesChange: (String, Set<String>) -> Unit,
+    hasTail: Boolean,
+    tailContent: @Composable () -> Unit
+) {
+    val cardWidth = dimensions.columnWidth
+    val cardHeight = if (dimensions.columnWidth.value < 220f) 340.dp else 420.dp
+    val horizontalGap = 24.dp
+    val verticalGap = 20.dp
+    val rootGap = 48.dp
+    val density = LocalDensity.current
+    val layoutInput = remember(state) { navigationGraphLayoutInput(state) }
+    val layout = remember(layoutInput, cardWidth, cardHeight, horizontalGap, verticalGap, rootGap) {
+        with(density) {
+            calculateNavigationGraphLayout(
+                forest = layoutInput,
+                cardWidth = cardWidth.toPx(),
+                cardHeight = cardHeight.toPx(),
+                horizontalGap = horizontalGap.toPx(),
+                verticalGap = verticalGap.toPx(),
+                rootGap = rootGap.toPx(),
+                margin = 24.dp.toPx()
+            )
+        }
+    }
+    val nodeByTreeAndKey = remember(layout) {
+        layout.nodes.associateBy { it.treeId to it.nodeKey }
+    }
+    val rowAnchors = remember { mutableStateMapOf<String, Offset>() }
+    val hoveredNodes = remember { mutableStateMapOf<String, Boolean>() }
+    var canvasOrigin by remember { mutableStateOf(Offset.Zero) }
+    var canvasSize by remember { mutableStateOf(Offset.Zero) }
+    val currentCamera = camera.value
+    val contentWidthDp = with(density) { layout.contentWidth.toDp() }
+    val contentHeightDp = with(density) { layout.contentHeight.toDp() }
+    val edgeColors = navigationGraphEdgeColors(MaterialTheme.colorScheme.primary)
+    val cardShape: Shape = MaterialTheme.shapes.medium
+
+    fun anchorToContent(offset: Offset?): Offset? {
+        if (offset == null) return null
+        return Offset(
+            (offset.x - canvasOrigin.x - currentCamera.offset.x) / currentCamera.zoom,
+            (offset.y - canvasOrigin.y - currentCamera.offset.y) / currentCamera.zoom
+        )
+    }
+
+    LaunchedEffect(requestedFocusNode, layout) {
+        val target = requestedFocusNode ?: return@LaunchedEffect
+        val node = nodeByTreeAndKey[target] ?: return@LaunchedEffect
+        val left = node.x * currentCamera.zoom + currentCamera.offset.x
+        val top = node.y * currentCamera.zoom + currentCamera.offset.y
+        val right = left + node.width * currentCamera.zoom
+        val bottom = top + node.height * currentCamera.zoom
+        var nextOffset = currentCamera.offset
+        if (left < 0f) nextOffset = Offset(nextOffset.x - left, nextOffset.y)
+        if (top < 0f) nextOffset = Offset(nextOffset.x, nextOffset.y - top)
+        if (canvasSize.x > 0f && right > canvasSize.x) {
+            nextOffset = Offset(nextOffset.x + canvasSize.x - right, nextOffset.y)
+        }
+        if (canvasSize.y > 0f && bottom > canvasSize.y) {
+            nextOffset = Offset(nextOffset.x, nextOffset.y + canvasSize.y - bottom)
+        }
+        if (nextOffset != currentCamera.offset) onCameraChange(currentCamera.copy(offset = nextOffset))
+    }
+
+    Row(modifier = Modifier.fillMaxHeight().width(viewportWidth)) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .clipToBounds()
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                .onGloballyPositioned { coordinates ->
+                    canvasOrigin = coordinates.boundsInWindow().topLeft
+                }
+                .onSizeChanged { size ->
+                    canvasSize = Offset(size.width.toFloat(), size.height.toFloat())
+                }
+                .pointerInput(Unit) {
+                    detectDragGestures { change, dragAmount ->
+                        val liveCamera = camera.value
+                        val isOverCard = hoveredNodes.values.any { it }
+                        if (!isOverCard) {
+                            onCameraChange(
+                                liveCamera.copy(offset = liveCamera.offset + dragAmount)
+                            )
+                        }
+                        change.consume()
+                    }
+                }
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            if (event.changes.any { it.isConsumed }) continue
+                            val scroll = event.changes.fold(Offset.Zero) { total, change ->
+                                total + change.scrollDelta
+                            }
+                            if (abs(scroll.x) < 0.01f && abs(scroll.y) < 0.01f) continue
+                            val isOverCard = hoveredNodes.values.any { it }
+                            if (isOverCard) continue
+                            val liveCamera = camera.value
+                            if (event.keyboardModifiers.isCtrlPressed || event.keyboardModifiers.isMetaPressed) {
+                                val zoom = (liveCamera.zoom * (1f - scroll.y * 0.0015f))
+                                    .coerceIn(MIN_GRAPH_ZOOM, MAX_GRAPH_ZOOM)
+                                onCameraChange(liveCamera.copy(zoom = zoom))
+                            } else {
+                                onCameraChange(
+                                    liveCamera.copy(offset = liveCamera.offset - scroll)
+                                )
+                            }
+                            event.changes.forEach { it.consume() }
+                        }
+                    }
+                }
+        ) {
+            Box(
+                modifier = Modifier
+                    .graphicsLayer {
+                        transformOrigin = TransformOrigin(0f, 0f)
+                        translationX = currentCamera.offset.x
+                        translationY = currentCamera.offset.y
+                        scaleX = currentCamera.zoom
+                        scaleY = currentCamera.zoom
+                    }
+                    .size(contentWidthDp, contentHeightDp)
+            ) {
+                Canvas(modifier = Modifier.size(contentWidthDp, contentHeightDp)) {
+                    layout.edges.forEach { edge ->
+                        val parent = nodeByTreeAndKey[edge.treeId to edge.parentKey]
+                        val child = nodeByTreeAndKey[edge.treeId to edge.childKey]
+                        if (parent == null || child == null) return@forEach
+                        val parentTree = state.navigationTrees.firstOrNull { it.id == edge.treeId }
+                        val childIndex = parentTree?.graph?.node(edge.parentKey)
+                            ?.childKeys
+                            ?.indexOf(edge.childKey)
+                            ?: 0
+                        val lineColor = edgeColors[childIndex.mod(edgeColors.size)]
+                        val childPath = child.path
+                        val anchor = anchorToContent(
+                            rowAnchors["${parent.treeId}:${parent.nodeKey}:$childPath"]
+                        )
+                        val start = anchor ?: Offset(parent.right, parent.centerY)
+                        val end = Offset(child.x, child.y + 28.dp.toPx())
+                        drawLine(
+                            color = lineColor,
+                            start = start,
+                            end = end,
+                            strokeWidth = 2.dp.toPx(),
+                            pathEffect = null
+                        )
+                    }
+                }
+
+                layout.nodes.forEach { layoutNode ->
+                    val treeIndex = state.navigationTrees.indexOfFirst { it.id == layoutNode.treeId }
+                    if (treeIndex < 0) return@forEach
+                    val tree = state.navigationTrees[treeIndex]
+                    val node = tree.graph.node(layoutNode.nodeKey) ?: return@forEach
+                    val scopeKey = "${layoutNode.treeId}:${layoutNode.nodeKey}"
+                    Box(
+                        modifier = Modifier
+                            .absoluteOffset(
+                                x = with(density) { layoutNode.x.toDp() },
+                                y = with(density) { layoutNode.y.toDp() }
+                            )
+                            .size(cardWidth, cardHeight)
+                    ) {
+                        DirectoryColumn(
+                            columnData = node.columnData,
+                            fileSystemProvider = fileSystemProvider,
+                            cachedRecursiveDirectorySizes = cachedRecursiveDirectorySizes,
+                            onRecursiveDirectorySizesCalculated = onRecursiveDirectorySizesCalculated,
+                            columnTitle = fileSystemProvider.displayNameWithHomeAlias(node.path),
+                            selectedIndex = node.selectedIndex,
+                            selectedFiles = selectedFiles,
+                            isSelectionSuppressed = false,
+                            isSortBarVisible = sortBarNode == layoutNode.treeId to layoutNode.nodeKey,
+                            isTargetSelected = targetNode == layoutNode.treeId to layoutNode.nodeKey,
+                            dimensions = dimensions,
+                            shape = cardShape,
+                            shouldRequestKeyboardFocus = requestedFocusNode == layoutNode.treeId to layoutNode.nodeKey,
+                            requestFirstItemKeyboardFocus = requestedFocusFirstItem,
+                            onKeyboardFocusRequestConsumed = onKeyboardFocusRequestConsumed,
+                            onKeyboardFocusGained = {
+                                onKeyboardFocusGained(layoutNode.treeId, layoutNode.nodeKey, node.path)
+                            },
+                            onKeyboardFocusLeft = {},
+                            onKeyboardFocusedItemChanged = {},
+                            onKeyboardNavigateRight = { false },
+                            fileShortcutsEnabled = fileShortcutsEnabled,
+                            onFileShortcut = onFileShortcut,
+                            onTreeShortcut = onTreeShortcut,
+                            onItemClick = { _, item, fromKeyboard ->
+                                onOpenChild(layoutNode.treeId, layoutNode.nodeKey, item, fromKeyboard)
+                            },
+                            onItemSelectionClick = onSelectionClick,
+                            onItemRightClick = onRightClick,
+                            onItemMiddleClick = { item ->
+                                if (item.isDirectory) {
+                                    onOpenChild(layoutNode.treeId, layoutNode.nodeKey, item, false)
+                                }
+                            },
+                            onItemDoubleClick = {},
+                            onActivateDirectory = { onActivateNode(layoutNode.treeId, layoutNode.nodeKey) },
+                            onSelectAllItems = onSelectAll,
+                            onClearSelection = onClearSelection,
+                            onHeaderClick = { onActivateNode(layoutNode.treeId, layoutNode.nodeKey) },
+                            onHeaderRightClick = {
+                                onToggleSortBar(layoutNode.treeId, layoutNode.nodeKey)
+                            },
+                            treeIndex = treeIndex,
+                            isTreeRoot = node.parentKey == null,
+                            onTreeColumnCenter = { _, _ -> },
+                            onTreeDragChanged = { _, _, _ -> },
+                            onCopyColumn = {},
+                            onOpenTerminal = { onOpenTerminal(layoutNode.treeId, layoutNode.nodeKey) },
+                            onOpenNativeTerminal = { onOpenNativeTerminal(node.path) },
+                            onCloseColumn = { onCloseNode(layoutNode.treeId, layoutNode.nodeKey) },
+                            canCloseTree = node.parentKey != null || state.navigationTrees.size > 1,
+                            onSortChange = { sortType ->
+                                onSortChange(layoutNode.treeId, layoutNode.nodeKey, sortType)
+                            },
+                            collapsedGroupTitles = collapsedGroupTitles[node.path].orEmpty(),
+                            onCollapsedGroupTitlesChange = { titles ->
+                                onCollapsedGroupTitlesChange(node.path, titles)
+                            },
+                            onScrollHorizontally = {},
+                            graphChildPaths = node.childKeys.mapNotNull { childKey ->
+                                tree.graph.node(childKey)?.path
+                            }.toSet(),
+                            graphChildColors = node.childKeys.mapIndexedNotNull { index, childKey ->
+                                tree.graph.node(childKey)?.let { child ->
+                                    child.path to edgeColors[index.mod(edgeColors.size)]
+                                }
+                            }.toMap(),
+                            onOpenGraphChild = { item ->
+                                onOpenChild(layoutNode.treeId, layoutNode.nodeKey, item, false)
+                            },
+                            rowAnchorScopeKey = scopeKey,
+                            onGraphRowAnchorChange = { scope, itemPath, offset ->
+                                if (scope == scopeKey) {
+                                    val key = "$scope:$itemPath"
+                                    if (offset == null) rowAnchors.remove(key) else rowAnchors[key] = offset
+                                }
+                            },
+                            isTreeDragEnabled = false,
+                            onColumnHoverChange = { hovered ->
+                                if (hovered) hoveredNodes[scopeKey] = true else hoveredNodes.remove(scopeKey)
+                            }
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                tonalElevation = 4.dp
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = {
+                        onCameraChange(
+                            currentCamera.copy(
+                                zoom = max(MIN_GRAPH_ZOOM, currentCamera.zoom - 0.1f)
+                            )
+                        )
+                    }) {
+                        Icon(Icons.Filled.Remove, contentDescription = "Zoom out graph")
+                    }
+                    IconButton(onClick = {
+                        onCameraChange(
+                            currentCamera.copy(
+                                zoom = min(MAX_GRAPH_ZOOM, currentCamera.zoom + 0.1f)
+                            )
+                        )
+                    }) {
+                        Icon(Icons.Filled.Add, contentDescription = "Zoom in graph")
+                    }
+                }
+            }
+        }
+
+        if (hasTail) {
+            Box(
+                modifier = Modifier
+                    .width(360.dp)
+                    .fillMaxHeight()
+                    .padding(8.dp)
+            ) {
+                tailContent()
+            }
+        }
+    }
+}

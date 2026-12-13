@@ -6,6 +6,8 @@ import com.github.gavr123456789.katana.isNotesFolder
 import com.github.gavr123456789.katana.data.SessionState
 import com.github.gavr123456789.katana.data.SavedColumn
 import com.github.gavr123456789.katana.data.SavedColumnType
+import com.github.gavr123456789.katana.data.SavedNavigationGraph
+import com.github.gavr123456789.katana.data.SavedNavigationGraphNode
 import com.github.gavr123456789.katana.data.applyDirectorySortPreference
 import com.github.gavr123456789.katana.models.ColumnData
 import com.github.gavr123456789.katana.models.ColumnType
@@ -14,6 +16,10 @@ import com.github.gavr123456789.katana.navigationColumnWidthKey
 import com.github.gavr123456789.katana.models.TerminalData
 import com.github.gavr123456789.katana.models.isStructuredTreeFile
 import com.github.gavr123456789.katana.models.loadStructuredTreeColumn
+import com.github.gavr123456789.katana.models.NavigationGraphNodeState
+import com.github.gavr123456789.katana.models.NavigationGraphState
+import com.github.gavr123456789.katana.models.mergeNavigationGraphState
+import com.github.gavr123456789.katana.models.navigationGraphKey
 import com.github.gavr123456789.katana.models.restoredDirectorySelectedIndex
 import com.github.gavr123456789.katana.models.structuredPreviewColumnForFile
 import com.github.gavr123456789.katana.models.structuredPreviewTitle
@@ -207,13 +213,89 @@ internal fun restoredFinderState(
         restoredTreeIds.add(null)
     }
 
-    return FinderState(
+    val restoredState = FinderState(
         columns = restoredColumns,
         selectedIndices = restoredIndices,
         terminalStates = terminalStates,
         treeIds = restoredTreeIds
     )
+    return restoreNavigationGraphs(
+        state = restoredState,
+        session = lastSession,
+        fileSystemProvider = fileSystemProvider,
+        directoryListingCache = directoryListingCache,
+        settings = settings
+    )
 }
+
+private fun restoreNavigationGraphs(
+    state: FinderState,
+    session: SessionState?,
+    fileSystemProvider: FileSystemProvider,
+    directoryListingCache: DirectoryListingCache,
+    settings: AppSettings
+): FinderState {
+    val savedGraphs = session?.navigationGraphs.orEmpty()
+    if (savedGraphs.isEmpty()) return state
+    val nextTrees = state.navigationTrees.mapIndexed { treeIndex, tree ->
+        val saved = savedGraphs.firstOrNull { it.treeId == tree.id } ?: return@mapIndexed tree
+        val savedByPath = saved.nodes.associateBy { it.path }
+        val nodes = saved.nodes.mapNotNull { savedNode ->
+            if (!fileSystemProvider.isDirectory(savedNode.path)) return@mapNotNull null
+            val data = loadColumnWithSavedSort(
+                savedNode.path,
+                directoryListingCache,
+                settings.directorySortPreferences
+            )
+            NavigationGraphNodeState(
+                key = navigationGraphKey(savedNode.path),
+                path = savedNode.path,
+                columnData = data,
+                parentKey = savedNode.parentPath?.let(::navigationGraphKey),
+                childKeys = savedNode.childPaths.map(::navigationGraphKey),
+                selectedIndex = savedNode.selectedItemPath?.let { path ->
+                    data.items.indexOfFirst { it.path == path }
+                } ?: -1
+            )
+        }
+        val keys = nodes.mapTo(mutableSetOf()) { it.key }
+        val validNodes = nodes.map { node ->
+            node.copy(
+                parentKey = node.parentKey?.takeIf { it in keys },
+                childKeys = node.childKeys.filter { it in keys && it != node.key }
+            )
+        }
+        val activeKey = saved.activePath
+            ?.let(::navigationGraphKey)
+            ?.takeIf { key -> validNodes.any { it.key == key } }
+            ?: validNodes.firstOrNull()?.key
+        val savedGraph = NavigationGraphState(validNodes, activeKey)
+        val mergedGraph = mergeNavigationGraphState(
+            graph = savedGraph,
+            columns = tree.columns,
+            selectedIndices = tree.selectedIndices
+        )
+        tree.copy(graph = mergedGraph)
+    }
+    return state.copyWithNavigationTrees(nextTrees)
+}
+
+internal fun savedNavigationGraphsFromFinderState(state: FinderState): List<SavedNavigationGraph> =
+    state.navigationTrees.map { tree ->
+        SavedNavigationGraph(
+            treeId = tree.id,
+            activePath = tree.graph.activeKey?.let { key -> tree.graph.node(key)?.path },
+            nodes = tree.graph.nodes.map { node ->
+                val selectedPath = node.columnData.items.getOrNull(node.selectedIndex)?.path
+                SavedNavigationGraphNode(
+                    path = node.path,
+                    parentPath = node.parentKey?.let(tree.graph::node)?.path,
+                    childPaths = node.childKeys.mapNotNull { childKey -> tree.graph.node(childKey)?.path },
+                    selectedItemPath = selectedPath
+                )
+            }
+        )
+    }
 
 internal fun savedColumnsFromFinderState(
     state: FinderState,
