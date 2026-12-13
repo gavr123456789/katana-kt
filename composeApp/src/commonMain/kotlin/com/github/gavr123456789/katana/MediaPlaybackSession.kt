@@ -147,6 +147,16 @@ internal class FinderMediaPlayback(
                     }
                     put(Owner(workspaceId, NavigationColumnIdentity(tree.id, columnStableKey(column))), source)
                 }
+                for (node in tree.graph.nodes) {
+                    for (column in node.tailColumns) {
+                        val source = when (column) {
+                            is ColumnType.AudioPreview -> MediaPlaybackSource(column.path, column.fileName, node.path, false)
+                            is ColumnType.VideoPreview -> MediaPlaybackSource(column.path, column.fileName, node.path, true)
+                            else -> continue
+                        }
+                        put(Owner(workspaceId, NavigationColumnIdentity(tree.id, columnStableKey(column))), source)
+                    }
+                }
             }
         }
         var detached = background

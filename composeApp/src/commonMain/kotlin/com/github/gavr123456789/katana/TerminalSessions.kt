@@ -78,6 +78,15 @@ internal class FinderTerminalSessions(
                         column.path
                     )
                 }
+                for (node in tree.graph.nodes) {
+                    for (column in node.tailColumns) {
+                        if (column !is ColumnType.Terminal) continue
+                        put(
+                            Owner(workspaceId, NavigationColumnIdentity(tree.id, columnStableKey(column))),
+                            column.path
+                        )
+                    }
+                }
             }
         }
 

@@ -15,6 +15,7 @@ import com.github.gavr123456789.katana.models.closeColumnAndFollowingDependents
 import com.github.gavr123456789.katana.models.closeNavigationGraphNode
 import com.github.gavr123456789.katana.models.navigationColumnIdentityForColumn
 import com.github.gavr123456789.katana.models.navigationGraphKey
+import com.github.gavr123456789.katana.models.navigationGraphLayoutInput
 import com.github.gavr123456789.katana.models.openNavigationGraphChild
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -166,6 +167,38 @@ class NavigationGraphTest {
         assertEquals(emptyList<SavedNavigationGraph>(), oldSession.navigationGraphs)
     }
 
+
+    @Test
+    fun previewTailBecomesOwnGraphNode() {
+        val preview = ColumnType.ImagePreview("/a/file.png", "file.png")
+        val initial = FinderState(
+            columns = listOf(directory("/a", listOf()), preview),
+            selectedIndices = listOf(-1, -1)
+        )
+
+        val root = navigationGraphLayoutInput(initial).single().root
+        val previewChild = root.children.single()
+        assertEquals(root.key, previewChild.parentKey)
+        assertTrue(previewChild.isPreview)
+        assertEquals(preview, previewChild.previewColumn)
+
+        val layout = calculateNavigationGraphLayout(
+            forest = listOf(NavigationGraphLayoutTreeInput(initial.navigationTrees.single().id, root)),
+            cardWidth = 210f,
+            cardHeight = 420f,
+            horizontalGap = 24f,
+            verticalGap = 20f,
+            rootGap = 48f,
+            margin = 24f,
+            previewCardWidth = 360f,
+            previewCardHeight = 420f
+        )
+        val rootNode = layout.nodes.first { !it.isPreview }
+        val previewNode = layout.nodes.single { it.isPreview }
+        assertEquals(360f, previewNode.width)
+        assertTrue(rootNode.right <= previewNode.x)
+        assertEquals(1, layout.edges.count { it.parentKey == root.key })
+    }
 
     @Test
     fun closingActivePreviewClearsOnlyItsGraphTail() {

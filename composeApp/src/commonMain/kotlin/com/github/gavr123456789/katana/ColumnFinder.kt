@@ -2746,20 +2746,6 @@ fun ColumnFinder(
                         SideEffect {
                             graphCameras[activeWorkspaceId] = graphCameraState.value
                         }
-                        val activeGraphTail = state.navigationTrees
-                            .firstOrNull { tree -> tree.id == focusedTreeId }
-                            ?.graph?.activeKey
-                            ?.let { key -> state.navigationTrees.firstOrNull { tree -> tree.id == focusedTreeId }?.graph?.node(key)?.tailColumns }
-                            .orEmpty()
-                            .ifEmpty {
-                                state.navigationTrees.firstOrNull { tree -> tree.id == focusedTreeId }
-                                    ?.graph?.nodes
-                                    ?.firstOrNull { it.tailColumns.isNotEmpty() }
-                                    ?.tailColumns
-                                    .orEmpty()
-                            }
-                        val activeTailColumn = activeGraphTail.lastOrNull()
-
                         fun applyGraphSelection(fileItem: FileSystemItem, additive: Boolean, rangeSelect: Boolean) {
                             val update = applySelectionGesture(
                                 currentPaths = selectedFiles,
@@ -2941,260 +2927,258 @@ fun ColumnFinder(
                                     persistSettings(settings.copy(collapsedDirectoryGroups = nextGroups))
                                 }
                             },
-                            hasTail = activeTailColumn != null,
-                            tailContent = {
-                                activeTailColumn?.let { tailColumn ->
-                                    val tailIndex = state.columns.indexOf(tailColumn)
-                                    val tailIdentity = if (tailIndex >= 0) {
-                                        navigationColumnIdentityForColumn(state, tailIndex)
-                                    } else null
-                                    val closeTail: () -> Unit = {
-                                        val identity = tailIdentity
-                                        if (identity != null) {
-                                            val transition = closeColumnAndFollowingDependents(state, identity)
-                                            if (transition != null) {
-                                                requestFinderState(transition.state) {
-                                                    graphRequestedFocusNode = null
-                                                }
-                                            }
+                            tailContent = { tailTreeId, tailSourceNodeKey, tailColumn ->
+                                val tailTreeIndex = state.navigationTrees.indexOfFirst { it.id == tailTreeId }
+                                val tailIdentity = NavigationColumnIdentity(
+                                    treeId = tailTreeId,
+                                    columnKey = columnStableKey(tailColumn)
+                                )
+                                val closeTail: () -> Unit = {
+                                    val projectedState = projectNavigationTreeToNode(
+                                        state,
+                                        tailTreeId,
+                                        tailSourceNodeKey
+                                    ) ?: state
+                                    val transition = closeColumnAndFollowingDependents(
+                                        projectedState,
+                                        tailIdentity
+                                    )
+                                    if (transition != null) {
+                                        requestFinderState(transition.state) {
+                                            graphRequestedFocusNode = null
                                         }
                                     }
-                                    when (tailColumn) {
-                                        is ColumnType.Terminal -> {
-                                            val session = tailIdentity?.let { identity ->
-                                                terminalSessions.visibleSession(activeWorkspaceId, identity)
-                                            }
-                                            if (session != null) {
-                                                LocalTerminalColumn(
-                                                    session = session,
-                                                    dimensions = dimensions,
-                                                    shape = MaterialTheme.shapes.medium,
-                                                    onClose = {
-                                                        tailIdentity?.let { identity ->
-                                                            terminalSessions.discardVisible(activeWorkspaceId, identity)
-                                                        }
-                                                        closeTail()
-                                                    }
-                                                )
-                                            }
+                                }
+                                when (tailColumn) {
+                                    is ColumnType.Terminal -> {
+                                        val session = terminalSessions.visibleSession(activeWorkspaceId, tailIdentity)
+                                        if (session != null) {
+                                            LocalTerminalColumn(
+                                                session = session,
+                                                dimensions = dimensions,
+                                                shape = MaterialTheme.shapes.medium,
+                                                onClose = {
+                                                    terminalSessions.discardVisible(activeWorkspaceId, tailIdentity)
+                                                    closeTail()
+                                                }
+                                            )
                                         }
-                                        is ColumnType.TextEditor -> TextEditorColumn(
-                                            path = tailColumn.path,
-                                            fileName = tailColumn.fileName,
+                                    }
+                                    is ColumnType.TextEditor -> TextEditorColumn(
+                                        path = tailColumn.path,
+                                        fileName = tailColumn.fileName,
+                                        fileSystemProvider = fileSystemProvider,
+                                        isToolBarVisible = false,
+                                        dimensions = dimensions,
+                                        shape = MaterialTheme.shapes.medium,
+                                        draft = textEditorDrafts[tailColumn.path],
+                                        savedMediaProgress = mediaProgress,
+                                        onMediaProgressChanged = recordMediaProgress,
+                                        treeIndex = tailTreeIndex,
+                                        onTreeDragChanged = { _, _, _ -> },
+                                        onDraftChange = updateTextEditorDraft,
+                                        onSaveDraft = saveTextEditorDraft,
+                                        onCloseRequest = closeTail,
+                                        onHeaderRightClick = {},
+                                        onExpandClick = {},
+                                        keyboardShortcutsEnabled = fileShortcutsEnabled
+                                    )
+                                    is ColumnType.ImagePreview -> ImagePreviewColumn(
+                                        imagePath = tailColumn.path,
+                                        fileName = tailColumn.fileName,
+                                        preloadImagePaths = emptyList(),
+                                        isToolBarVisible = false,
+                                        isExpanded = false,
+                                        isTargetSelected = true,
+                                        dimensions = dimensions,
+                                        shape = MaterialTheme.shapes.medium,
+                                        treeIndex = tailTreeIndex,
+                                        onTreeDragChanged = { _, _, _ -> },
+                                        onHeaderClick = {},
+                                        onHeaderRightClick = {},
+                                        canNavigatePrevious = false,
+                                        canNavigateNext = false,
+                                        onNavigatePrevious = {},
+                                        onNavigateNext = {},
+                                        shouldRequestKeyboardFocus = false,
+                                        onKeyboardFocusRequestConsumed = {},
+                                        onExpandClick = {},
+                                        onCloseRequest = closeTail,
+                                        onDeleteRequest = {},
+                                        keyboardShortcutsEnabled = fileShortcutsEnabled,
+                                        readImageBytes = { path -> fileSystemProvider.readBytes(path) }
+                                    )
+                                    is ColumnType.AudioPreview, is ColumnType.VideoPreview -> {
+                                        val mediaSession = mediaPlayback.preview(activeWorkspaceId, tailIdentity)
+                                        if (mediaSession != null) KiteMediaPreviewColumn(
+                                            session = mediaSession,
                                             fileSystemProvider = fileSystemProvider,
-                                            isToolBarVisible = false,
-                                            dimensions = dimensions,
-                                            shape = MaterialTheme.shapes.medium,
-                                            draft = textEditorDrafts[tailColumn.path],
-                                            savedMediaProgress = mediaProgress,
-                                            onMediaProgressChanged = recordMediaProgress,
-                                            treeIndex = state.navigationTrees.indexOfFirst { it.id == focusedTreeId },
-                                            onTreeDragChanged = { _, _, _ -> },
-                                            onDraftChange = updateTextEditorDraft,
-                                            onSaveDraft = saveTextEditorDraft,
-                                            onCloseRequest = closeTail,
-                                            onHeaderRightClick = {},
-                                            onExpandClick = {},
-                                            keyboardShortcutsEnabled = fileShortcutsEnabled
-                                        )
-                                        is ColumnType.ImagePreview -> ImagePreviewColumn(
-                                            imagePath = tailColumn.path,
-                                            fileName = tailColumn.fileName,
-                                            preloadImagePaths = emptyList(),
-                                            isToolBarVisible = false,
-                                            isExpanded = false,
+                                            autoNextEnabled = settings.audioAutoNextEnabled,
+                                            onToggleAutoNext = toggleAudioAutoNext,
                                             isTargetSelected = true,
                                             dimensions = dimensions,
                                             shape = MaterialTheme.shapes.medium,
-                                            treeIndex = state.navigationTrees.indexOfFirst { it.id == focusedTreeId },
+                                            treeIndex = tailTreeIndex,
                                             onTreeDragChanged = { _, _, _ -> },
-                                            onHeaderClick = {},
-                                            onHeaderRightClick = {},
                                             canNavigatePrevious = false,
                                             canNavigateNext = false,
                                             onNavigatePrevious = {},
                                             onNavigateNext = {},
                                             shouldRequestKeyboardFocus = false,
                                             onKeyboardFocusRequestConsumed = {},
-                                            onExpandClick = {},
-                                            onCloseRequest = closeTail,
-                                            onDeleteRequest = {},
-                                            keyboardShortcutsEnabled = fileShortcutsEnabled,
-                                            readImageBytes = { path -> fileSystemProvider.readBytes(path) }
-                                        )
-                                        is ColumnType.AudioPreview, is ColumnType.VideoPreview -> {
-                                            val mediaSession = tailIdentity?.let { identity ->
-                                                mediaPlayback.preview(activeWorkspaceId, identity)
-                                            }
-                                            if (mediaSession != null) KiteMediaPreviewColumn(
-                                                session = mediaSession,
-                                                fileSystemProvider = fileSystemProvider,
-                                                autoNextEnabled = settings.audioAutoNextEnabled,
-                                                onToggleAutoNext = toggleAudioAutoNext,
-                                                isTargetSelected = true,
-                                                dimensions = dimensions,
-                                                shape = MaterialTheme.shapes.medium,
-                                                treeIndex = state.navigationTrees.indexOfFirst { it.id == focusedTreeId },
-                                                onTreeDragChanged = { _, _, _ -> },
-                                                canNavigatePrevious = false,
-                                                canNavigateNext = false,
-                                                onNavigatePrevious = {},
-                                                onNavigateNext = {},
-                                                shouldRequestKeyboardFocus = false,
-                                                onKeyboardFocusRequestConsumed = {},
-                                                onHeaderClick = {},
-                                                onHeaderRightClick = {},
-                                                onExpandClick = {},
-                                                onCloseRequest = closeTail,
-                                                onDeleteRequest = {},
-                                                keyboardShortcutsEnabled = fileShortcutsEnabled
-                                            )
-                                        }
-                                        is ColumnType.NotesPreview -> NotesPreviewColumn(
-                                            path = tailColumn.path,
-                                            fileName = tailColumn.fileName,
-                                            fileSystemProvider = fileSystemProvider,
-                                            isExpanded = false,
-                                            isTargetSelected = true,
-                                            dimensions = dimensions,
-                                            shape = MaterialTheme.shapes.medium,
-                                            treeIndex = state.navigationTrees.indexOfFirst { it.id == focusedTreeId },
-                                            onTreeDragChanged = { _, _, _ -> },
                                             onHeaderClick = {},
                                             onHeaderRightClick = {},
                                             onExpandClick = {},
                                             onCloseRequest = closeTail,
-                                            onShowFiles = {},
-                                            shouldRequestKeyboardFocus = false,
-                                            onKeyboardFocusRequestConsumed = {},
+                                            onDeleteRequest = {},
                                             keyboardShortcutsEnabled = fileShortcutsEnabled
                                         )
-                                        is ColumnType.PdfPreview, is ColumnType.EpubPreview -> PdfPreviewColumn(
-                                            path = tailColumn.path,
-                                            fileName = getFileName(tailColumn.path),
-                                            fileSystemProvider = fileSystemProvider,
-                                            isExpanded = false,
-                                            isTargetSelected = true,
-                                            dimensions = dimensions,
-                                            shape = MaterialTheme.shapes.medium,
-                                            treeIndex = state.navigationTrees.indexOfFirst { it.id == focusedTreeId },
-                                            onTreeDragChanged = { _, _, _ -> },
-                                            onHeaderClick = {},
-                                            onHeaderRightClick = {},
-                                            onExpandClick = {},
-                                            onCloseRequest = closeTail,
-                                            onDeleteRequest = {},
-                                            shouldRequestKeyboardFocus = false,
-                                            onKeyboardFocusRequestConsumed = {},
-                                            keyboardShortcutsEnabled = fileShortcutsEnabled,
-                                            savedMediaProgress = mediaProgress,
-                                            onMediaProgressChanged = recordMediaProgress
-                                        )
-                                        is ColumnType.SqlitePreview -> SqlitePreviewColumn(
-                                            path = tailColumn.path,
-                                            fileName = tailColumn.fileName,
-                                            isExpanded = false,
-                                            isTargetSelected = true,
-                                            dimensions = dimensions,
-                                            shape = MaterialTheme.shapes.medium,
-                                            treeIndex = state.navigationTrees.indexOfFirst { it.id == focusedTreeId },
-                                            onTreeDragChanged = { _, _, _ -> },
-                                            onHeaderClick = {},
-                                            onHeaderRightClick = {},
-                                            onExpandClick = {},
-                                            onCloseRequest = closeTail,
-                                            onDeleteRequest = {},
-                                            shouldRequestKeyboardFocus = false,
-                                            onKeyboardFocusRequestConsumed = {},
-                                            keyboardShortcutsEnabled = fileShortcutsEnabled,
-                                            isEditorTarget = tailColumn.path == activeSqlitePath,
-                                            onEditorStateChanged = { nextSqliteState ->
-                                                if (nextSqliteState.path in state.columns.map { (it as? ColumnType.SqlitePreview)?.path }) {
-                                                    sqliteEditorState = nextSqliteState
-                                                }
-                                            },
-                                            editorRequest = sqliteEditorRequest,
-                                            onEditorActionHandled = { id ->
-                                                if (sqliteEditorRequest?.id == id) sqliteEditorRequest = null
+                                    }
+                                    is ColumnType.NotesPreview -> NotesPreviewColumn(
+                                        path = tailColumn.path,
+                                        fileName = tailColumn.fileName,
+                                        fileSystemProvider = fileSystemProvider,
+                                        isExpanded = false,
+                                        isTargetSelected = true,
+                                        dimensions = dimensions,
+                                        shape = MaterialTheme.shapes.medium,
+                                        treeIndex = tailTreeIndex,
+                                        onTreeDragChanged = { _, _, _ -> },
+                                        onHeaderClick = {},
+                                        onHeaderRightClick = {},
+                                        onExpandClick = {},
+                                        onCloseRequest = closeTail,
+                                        onShowFiles = {},
+                                        shouldRequestKeyboardFocus = false,
+                                        onKeyboardFocusRequestConsumed = {},
+                                        keyboardShortcutsEnabled = fileShortcutsEnabled
+                                    )
+                                    is ColumnType.PdfPreview, is ColumnType.EpubPreview -> PdfPreviewColumn(
+                                        path = tailColumn.path,
+                                        fileName = getFileName(tailColumn.path),
+                                        fileSystemProvider = fileSystemProvider,
+                                        isExpanded = false,
+                                        isTargetSelected = true,
+                                        dimensions = dimensions,
+                                        shape = MaterialTheme.shapes.medium,
+                                        treeIndex = tailTreeIndex,
+                                        onTreeDragChanged = { _, _, _ -> },
+                                        onHeaderClick = {},
+                                        onHeaderRightClick = {},
+                                        onExpandClick = {},
+                                        onCloseRequest = closeTail,
+                                        onDeleteRequest = {},
+                                        shouldRequestKeyboardFocus = false,
+                                        onKeyboardFocusRequestConsumed = {},
+                                        keyboardShortcutsEnabled = fileShortcutsEnabled,
+                                        savedMediaProgress = mediaProgress,
+                                        onMediaProgressChanged = recordMediaProgress
+                                    )
+                                    is ColumnType.SqlitePreview -> SqlitePreviewColumn(
+                                        path = tailColumn.path,
+                                        fileName = tailColumn.fileName,
+                                        isExpanded = false,
+                                        isTargetSelected = true,
+                                        dimensions = dimensions,
+                                        shape = MaterialTheme.shapes.medium,
+                                        treeIndex = tailTreeIndex,
+                                        onTreeDragChanged = { _, _, _ -> },
+                                        onHeaderClick = {},
+                                        onHeaderRightClick = {},
+                                        onExpandClick = {},
+                                        onCloseRequest = closeTail,
+                                        onDeleteRequest = {},
+                                        shouldRequestKeyboardFocus = false,
+                                        onKeyboardFocusRequestConsumed = {},
+                                        keyboardShortcutsEnabled = fileShortcutsEnabled,
+                                        isEditorTarget = tailColumn.path == activeSqlitePath,
+                                        onEditorStateChanged = { nextSqliteState ->
+                                            if (nextSqliteState.path in state.columns.map { (it as? ColumnType.SqlitePreview)?.path }) {
+                                                sqliteEditorState = nextSqliteState
                                             }
-                                        )
-                                        is ColumnType.StructuredPreview -> StructuredTreePreviewColumn(
-                                            format = tailColumn.format,
-                                            path = tailColumn.path,
-                                            fileName = tailColumn.fileName,
-                                            readText = fileSystemProvider::readText,
-                                            writeText = fileSystemProvider::writeText,
-                                            isExpanded = false,
-                                            isTargetSelected = true,
-                                            dimensions = dimensions,
-                                            shape = MaterialTheme.shapes.medium,
-                                            treeIndex = state.navigationTrees.indexOfFirst { it.id == focusedTreeId },
-                                            onTreeDragChanged = { _, _, _ -> },
-                                            onHeaderClick = {},
-                                            onHeaderRightClick = {},
-                                            onExpandClick = {},
-                                            onCloseRequest = closeTail,
-                                            onDeleteRequest = {},
-                                            shouldRequestKeyboardFocus = false,
-                                            onKeyboardFocusRequestConsumed = {},
-                                            keyboardShortcutsEnabled = fileShortcutsEnabled,
-                                            onKeyboardFocusedItemChanged = {},
-                                            onOpenStructuredItem = { item, fromKeyboard ->
-                                                val identity = tailIdentity
-                                                if (identity != null) {
-                                                    openStructuredItemTransition(
-                                                        state = state,
-                                                        sourceIdentity = identity,
-                                                        itemPath = item.path,
-                                                        fromKeyboard = fromKeyboard,
-                                                        readText = fileSystemProvider::readText
-                                                    )?.let { transition ->
-                                                        requestFinderState(transition.state)
-                                                    }
+                                        },
+                                        editorRequest = sqliteEditorRequest,
+                                        onEditorActionHandled = { id ->
+                                            if (sqliteEditorRequest?.id == id) sqliteEditorRequest = null
+                                        }
+                                    )
+                                    is ColumnType.StructuredPreview -> StructuredTreePreviewColumn(
+                                        format = tailColumn.format,
+                                        path = tailColumn.path,
+                                        fileName = tailColumn.fileName,
+                                        readText = fileSystemProvider::readText,
+                                        writeText = fileSystemProvider::writeText,
+                                        isExpanded = false,
+                                        isTargetSelected = true,
+                                        dimensions = dimensions,
+                                        shape = MaterialTheme.shapes.medium,
+                                        treeIndex = tailTreeIndex,
+                                        onTreeDragChanged = { _, _, _ -> },
+                                        onHeaderClick = {},
+                                        onHeaderRightClick = {},
+                                        onExpandClick = {},
+                                        onCloseRequest = closeTail,
+                                        onDeleteRequest = {},
+                                        shouldRequestKeyboardFocus = false,
+                                        onKeyboardFocusRequestConsumed = {},
+                                        keyboardShortcutsEnabled = fileShortcutsEnabled,
+                                        onKeyboardFocusedItemChanged = {},
+                                        onOpenStructuredItem = { item, fromKeyboard ->
+                                            openStructuredItemTransition(
+                                                state = projectNavigationTreeToNode(
+                                                    state,
+                                                    tailTreeId,
+                                                    tailSourceNodeKey
+                                                ) ?: state,
+                                                sourceIdentity = tailIdentity,
+                                                itemPath = item.path,
+                                                fromKeyboard = fromKeyboard,
+                                                readText = fileSystemProvider::readText
+                                            )?.let { transition ->
+                                                requestFinderState(transition.state)
+                                            }
+                                        }
+                                    )
+                                    else -> Surface(
+                                        modifier = Modifier.fillMaxSize(),
+                                        shape = MaterialTheme.shapes.medium,
+                                        color = MaterialTheme.colorScheme.surface,
+                                        tonalElevation = 2.dp
+                                    ) {
+                                        Column {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = tailColumn.path,
+                                                    modifier = Modifier.weight(1f),
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    maxLines = 1,
+                                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                                )
+                                                IconButton(onClick = closeTail) {
+                                                    Icon(
+                                                        Icons.Filled.Close,
+                                                        contentDescription = "Close preview"
+                                                    )
                                                 }
                                             }
-                                        )
-                                        else -> Surface(
-                                            modifier = Modifier.fillMaxSize(),
-                                            shape = MaterialTheme.shapes.medium,
-                                            color = MaterialTheme.colorScheme.surface,
-                                            tonalElevation = 2.dp
-                                        ) {
-                                            Column {
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Text(
-                                                        text = tailColumn.path,
-                                                        modifier = Modifier.weight(1f),
-                                                        style = MaterialTheme.typography.titleSmall,
-                                                        maxLines = 1,
-                                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                                                    )
-                                                    IconButton(onClick = closeTail) {
-                                                        Icon(
-                                                            Icons.Filled.Close,
-                                                            contentDescription = "Close preview"
-                                                        )
-                                                    }
-                                                }
-                                                HorizontalDivider()
-                                                Box(
-                                                    modifier = Modifier.fillMaxSize().padding(16.dp),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Text(
-                                                        text = "Preview keeps this branch open",
-                                                        style = MaterialTheme.typography.bodyMedium,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
-                                                }
+                                            HorizontalDivider()
+                                            Box(
+                                                modifier = Modifier.fillMaxSize().padding(16.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = "Preview keeps this branch open",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
                                             }
                                         }
                                     }
                                 }
-                            }
+                        }
                         )
                     } else {
                     val displayColumns = finderColumnPresentations(

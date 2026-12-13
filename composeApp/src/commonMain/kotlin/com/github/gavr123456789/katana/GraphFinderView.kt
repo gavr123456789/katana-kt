@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.pointerInput
@@ -144,17 +145,27 @@ fun GraphFinderView(
     onSelectAll: (List<String>) -> Unit,
     onClearSelection: () -> Unit,
     onCollapsedGroupTitlesChange: (String, Set<String>) -> Unit,
-    hasTail: Boolean,
-    tailContent: @Composable () -> Unit
+    tailContent: @Composable (Long, String, ColumnType) -> Unit
 ) {
     val cardWidth = dimensions.columnWidth
     val cardHeight = if (dimensions.columnWidth.value < 220f) 340.dp else 420.dp
+    val previewCardWidth = maxOf(360.dp, dimensions.columnWidth)
+    val previewCardHeight = cardHeight
     val horizontalGap = 24.dp
     val verticalGap = 20.dp
     val rootGap = 48.dp
     val density = LocalDensity.current
     val layoutInput = remember(state) { navigationGraphLayoutInput(state) }
-    val layout = remember(layoutInput, cardWidth, cardHeight, horizontalGap, verticalGap, rootGap) {
+    val layout = remember(
+        layoutInput,
+        cardWidth,
+        cardHeight,
+        previewCardWidth,
+        previewCardHeight,
+        horizontalGap,
+        verticalGap,
+        rootGap
+    ) {
         with(density) {
             calculateNavigationGraphLayout(
                 forest = layoutInput,
@@ -163,7 +174,9 @@ fun GraphFinderView(
                 horizontalGap = horizontalGap.toPx(),
                 verticalGap = verticalGap.toPx(),
                 rootGap = rootGap.toPx(),
-                margin = 24.dp.toPx()
+                margin = 24.dp.toPx(),
+                previewCardWidth = previewCardWidth.toPx(),
+                previewCardHeight = previewCardHeight.toPx()
             )
         }
     }
@@ -300,7 +313,9 @@ fun GraphFinderView(
                     val treeIndex = state.navigationTrees.indexOfFirst { it.id == layoutNode.treeId }
                     if (treeIndex < 0) return@forEach
                     val tree = state.navigationTrees[treeIndex]
-                    val node = tree.graph.node(layoutNode.nodeKey) ?: return@forEach
+                    val previewColumn = layoutNode.previewColumn
+                    val directoryNode = tree.graph.node(layoutNode.nodeKey)
+                    if (previewColumn == null && directoryNode == null) return@forEach
                     val scopeKey = "${layoutNode.treeId}:${layoutNode.nodeKey}"
                     Box(
                         modifier = Modifier
@@ -308,91 +323,113 @@ fun GraphFinderView(
                                 x = with(density) { layoutNode.x.toDp() },
                                 y = with(density) { layoutNode.y.toDp() }
                             )
-                            .size(cardWidth, cardHeight)
-                    ) {
-                        DirectoryColumn(
-                            columnData = node.columnData,
-                            fileSystemProvider = fileSystemProvider,
-                            cachedRecursiveDirectorySizes = cachedRecursiveDirectorySizes,
-                            onRecursiveDirectorySizesCalculated = onRecursiveDirectorySizesCalculated,
-                            columnTitle = fileSystemProvider.displayNameWithHomeAlias(node.path),
-                            selectedIndex = node.selectedIndex,
-                            selectedFiles = selectedFiles,
-                            isSelectionSuppressed = false,
-                            isSortBarVisible = sortBarNode == layoutNode.treeId to layoutNode.nodeKey,
-                            isTargetSelected = targetNode == layoutNode.treeId to layoutNode.nodeKey,
-                            dimensions = dimensions,
-                            shape = cardShape,
-                            shouldRequestKeyboardFocus = requestedFocusNode == layoutNode.treeId to layoutNode.nodeKey,
-                            requestFirstItemKeyboardFocus = requestedFocusFirstItem,
-                            onKeyboardFocusRequestConsumed = onKeyboardFocusRequestConsumed,
-                            onKeyboardFocusGained = {
-                                onKeyboardFocusGained(layoutNode.treeId, layoutNode.nodeKey, node.path)
-                            },
-                            onKeyboardFocusLeft = {},
-                            onKeyboardFocusedItemChanged = {},
-                            onKeyboardNavigateRight = { false },
-                            fileShortcutsEnabled = fileShortcutsEnabled,
-                            onFileShortcut = onFileShortcut,
-                            onTreeShortcut = onTreeShortcut,
-                            onItemClick = { _, item, fromKeyboard ->
-                                onOpenChild(layoutNode.treeId, layoutNode.nodeKey, item, fromKeyboard)
-                            },
-                            onItemSelectionClick = onSelectionClick,
-                            onItemRightClick = onRightClick,
-                            onItemMiddleClick = { item ->
-                                if (item.isDirectory) {
-                                    onOpenChild(layoutNode.treeId, layoutNode.nodeKey, item, false)
+                            .size(
+                                width = with(density) { layoutNode.width.toDp() },
+                                height = with(density) { layoutNode.height.toDp() }
+                            )
+                            .pointerInput(scopeKey) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Main)
+                                        when (event.type) {
+                                            PointerEventType.Enter -> hoveredNodes[scopeKey] = true
+                                            PointerEventType.Exit -> hoveredNodes.remove(scopeKey)
+                                        }
+                                    }
                                 }
-                            },
-                            onItemDoubleClick = {},
-                            onActivateDirectory = { onActivateNode(layoutNode.treeId, layoutNode.nodeKey) },
-                            onSelectAllItems = onSelectAll,
-                            onClearSelection = onClearSelection,
-                            onHeaderClick = { onActivateNode(layoutNode.treeId, layoutNode.nodeKey) },
-                            onHeaderRightClick = {
-                                onToggleSortBar(layoutNode.treeId, layoutNode.nodeKey)
-                            },
-                            treeIndex = treeIndex,
-                            isTreeRoot = node.parentKey == null,
-                            onTreeColumnCenter = { _, _ -> },
-                            onTreeDragChanged = { _, _, _ -> },
-                            onCopyColumn = {},
-                            onOpenTerminal = { onOpenTerminal(layoutNode.treeId, layoutNode.nodeKey) },
-                            onOpenNativeTerminal = { onOpenNativeTerminal(node.path) },
-                            onCloseColumn = { onCloseNode(layoutNode.treeId, layoutNode.nodeKey) },
-                            canCloseTree = node.parentKey != null || state.navigationTrees.size > 1,
-                            onSortChange = { sortType ->
-                                onSortChange(layoutNode.treeId, layoutNode.nodeKey, sortType)
-                            },
-                            collapsedGroupTitles = collapsedGroupTitles[node.path].orEmpty(),
-                            onCollapsedGroupTitlesChange = { titles ->
-                                onCollapsedGroupTitlesChange(node.path, titles)
-                            },
-                            onScrollHorizontally = {},
-                            graphChildPaths = node.childKeys.mapNotNull { childKey ->
-                                tree.graph.node(childKey)?.path
-                            }.toSet(),
-                            graphChildColors = node.childKeys.mapIndexedNotNull { index, childKey ->
-                                tree.graph.node(childKey)?.let { child ->
-                                    child.path to edgeColors[index.mod(edgeColors.size)]
-                                }
-                            }.toMap(),
-                            onOpenGraphChild = { item ->
-                                onOpenChild(layoutNode.treeId, layoutNode.nodeKey, item, false)
-                            },
-                            rowAnchorScopeKey = scopeKey,
-                            onGraphRowAnchorChange = { scope, itemPath, offset ->
-                                if (scope == scopeKey) {
-                                    val key = "$scope:$itemPath"
-                                    if (offset == null) rowAnchors.remove(key) else rowAnchors[key] = offset
-                                }
-                            },
-                            isTreeDragEnabled = false,
-                            onColumnHoverChange = { hovered ->
-                                if (hovered) hoveredNodes[scopeKey] = true else hoveredNodes.remove(scopeKey)
                             }
-                        )
+                    ) {
+                        if (previewColumn != null) {
+                            tailContent(
+                                layoutNode.treeId,
+                                layoutNode.parentKey ?: layoutNode.nodeKey,
+                                previewColumn
+                            )
+                        } else if (directoryNode != null) {
+                            DirectoryColumn(
+                                columnData = directoryNode.columnData,
+                                fileSystemProvider = fileSystemProvider,
+                                cachedRecursiveDirectorySizes = cachedRecursiveDirectorySizes,
+                                onRecursiveDirectorySizesCalculated = onRecursiveDirectorySizesCalculated,
+                                columnTitle = fileSystemProvider.displayNameWithHomeAlias(directoryNode.path),
+                                selectedIndex = directoryNode.selectedIndex,
+                                selectedFiles = selectedFiles,
+                                isSelectionSuppressed = false,
+                                isSortBarVisible = sortBarNode == layoutNode.treeId to layoutNode.nodeKey,
+                                isTargetSelected = targetNode == layoutNode.treeId to layoutNode.nodeKey,
+                                dimensions = dimensions,
+                                shape = cardShape,
+                                shouldRequestKeyboardFocus = requestedFocusNode == layoutNode.treeId to layoutNode.nodeKey,
+                                requestFirstItemKeyboardFocus = requestedFocusFirstItem,
+                                onKeyboardFocusRequestConsumed = onKeyboardFocusRequestConsumed,
+                                onKeyboardFocusGained = {
+                                    onKeyboardFocusGained(layoutNode.treeId, layoutNode.nodeKey, directoryNode.path)
+                                },
+                                onKeyboardFocusLeft = {},
+                                onKeyboardFocusedItemChanged = {},
+                                onKeyboardNavigateRight = { false },
+                                fileShortcutsEnabled = fileShortcutsEnabled,
+                                onFileShortcut = onFileShortcut,
+                                onTreeShortcut = onTreeShortcut,
+                                onItemClick = { _, item, fromKeyboard ->
+                                    onOpenChild(layoutNode.treeId, layoutNode.nodeKey, item, fromKeyboard)
+                                },
+                                onItemSelectionClick = onSelectionClick,
+                                onItemRightClick = onRightClick,
+                                onItemMiddleClick = { item ->
+                                    if (item.isDirectory) {
+                                        onOpenChild(layoutNode.treeId, layoutNode.nodeKey, item, false)
+                                    }
+                                },
+                                onItemDoubleClick = {},
+                                onActivateDirectory = { onActivateNode(layoutNode.treeId, layoutNode.nodeKey) },
+                                onSelectAllItems = onSelectAll,
+                                onClearSelection = onClearSelection,
+                                onHeaderClick = { onActivateNode(layoutNode.treeId, layoutNode.nodeKey) },
+                                onHeaderRightClick = {
+                                    onToggleSortBar(layoutNode.treeId, layoutNode.nodeKey)
+                                },
+                                treeIndex = treeIndex,
+                                isTreeRoot = directoryNode.parentKey == null,
+                                onTreeColumnCenter = { _, _ -> },
+                                onTreeDragChanged = { _, _, _ -> },
+                                onCopyColumn = {},
+                                onOpenTerminal = { onOpenTerminal(layoutNode.treeId, layoutNode.nodeKey) },
+                                onOpenNativeTerminal = { onOpenNativeTerminal(directoryNode.path) },
+                                onCloseColumn = { onCloseNode(layoutNode.treeId, layoutNode.nodeKey) },
+                                canCloseTree = directoryNode.parentKey != null || state.navigationTrees.size > 1,
+                                onSortChange = { sortType ->
+                                    onSortChange(layoutNode.treeId, layoutNode.nodeKey, sortType)
+                                },
+                                collapsedGroupTitles = collapsedGroupTitles[directoryNode.path].orEmpty(),
+                                onCollapsedGroupTitlesChange = { titles ->
+                                    onCollapsedGroupTitlesChange(directoryNode.path, titles)
+                                },
+                                onScrollHorizontally = {},
+                                graphChildPaths = directoryNode.childKeys.mapNotNull { childKey ->
+                                    tree.graph.node(childKey)?.path
+                                }.toSet(),
+                                graphChildColors = directoryNode.childKeys.mapIndexedNotNull { index, childKey ->
+                                    tree.graph.node(childKey)?.let { child ->
+                                        child.path to edgeColors[index.mod(edgeColors.size)]
+                                    }
+                                }.toMap(),
+                                onOpenGraphChild = { item ->
+                                    onOpenChild(layoutNode.treeId, layoutNode.nodeKey, item, false)
+                                },
+                                rowAnchorScopeKey = scopeKey,
+                                onGraphRowAnchorChange = { scope, itemPath, offset ->
+                                    if (scope == scopeKey) {
+                                        val key = "$scope:$itemPath"
+                                        if (offset == null) rowAnchors.remove(key) else rowAnchors[key] = offset
+                                    }
+                                },
+                                isTreeDragEnabled = false,
+                                onColumnHoverChange = { hovered ->
+                                    if (hovered) hoveredNodes[scopeKey] = true else hoveredNodes.remove(scopeKey)
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -426,15 +463,5 @@ fun GraphFinderView(
             }
         }
 
-        if (hasTail) {
-            Box(
-                modifier = Modifier
-                    .width(360.dp)
-                    .fillMaxHeight()
-                    .padding(8.dp)
-            ) {
-                tailContent()
-            }
-        }
     }
 }
