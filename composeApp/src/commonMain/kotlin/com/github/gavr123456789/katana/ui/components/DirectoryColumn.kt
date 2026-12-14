@@ -52,7 +52,6 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -809,11 +808,16 @@ fun DirectoryColumn(
                             }
                             .onGloballyPositioned { coordinates ->
                                 if (onGraphRowAnchorChange != null && rowAnchorScopeKey != null) {
-                                    val bounds = coordinates.boundsInRoot()
+                                    val anchor = coordinates.localToRoot(
+                                        Offset(
+                                            coordinates.size.width.toFloat(),
+                                            coordinates.size.height.toFloat() / 2f
+                                        )
+                                    )
                                     onGraphRowAnchorChange(
                                         rowAnchorScopeKey,
                                         item.path,
-                                        Offset(bounds.right, bounds.center.y)
+                                        anchor
                                     )
                                 }
                             }

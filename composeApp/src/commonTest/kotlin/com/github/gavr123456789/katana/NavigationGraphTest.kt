@@ -170,6 +170,18 @@ class NavigationGraphTest {
 
 
     @Test
+    fun graphAnchorStaysInContentCoordinates() {
+        val camera = GraphCameraState(offset = Offset(40f, 20f), zoom = 2f)
+        val anchor = navigationGraphAnchorToContent(
+            anchor = Offset(250f, 130f),
+            canvasOrigin = Offset(50f, 30f),
+            camera = camera
+        )
+
+        assertEquals(Offset(80f, 40f), anchor)
+    }
+
+    @Test
     fun graphEdgeControlsUseHorizontalCubicCurve() {
         val start = Offset(20f, 100f)
         val end = Offset(120f, 240f)

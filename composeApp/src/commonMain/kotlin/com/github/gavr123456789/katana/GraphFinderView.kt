@@ -28,7 +28,6 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -123,6 +122,15 @@ internal fun navigationGraphEdgeControls(
     return Offset(start.x + distance, start.y) to Offset(end.x - distance, end.y)
 }
 
+internal fun navigationGraphAnchorToContent(
+    anchor: Offset,
+    canvasOrigin: Offset,
+    camera: GraphCameraState
+): Offset = Offset(
+    (anchor.x - canvasOrigin.x - camera.offset.x) / camera.zoom,
+    (anchor.y - canvasOrigin.y - camera.offset.y) / camera.zoom
+)
+
 @Composable
 fun GraphFinderView(
     state: FinderState,
@@ -205,10 +213,8 @@ fun GraphFinderView(
     val edgeColors = navigationGraphEdgeColors(MaterialTheme.colorScheme.primary)
     val cardShape: Shape = MaterialTheme.shapes.medium
 
-    fun anchorToContent(offset: Offset?): Offset? {
-        if (offset == null) return null
-        return offset - canvasOrigin
-    }
+    fun anchorToContent(offset: Offset?): Offset? =
+        offset?.let { navigationGraphAnchorToContent(it, canvasOrigin, currentCamera) }
 
     LaunchedEffect(requestedFocusNode, layout) {
         val target = requestedFocusNode ?: return@LaunchedEffect
@@ -237,7 +243,7 @@ fun GraphFinderView(
                 .clipToBounds()
                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
                 .onGloballyPositioned { coordinates ->
-                    canvasOrigin = coordinates.boundsInRoot().topLeft
+                    canvasOrigin = coordinates.localToRoot(Offset.Zero)
                 }
                 .onSizeChanged { size ->
                     canvasSize = Offset(size.width.toFloat(), size.height.toFloat())
@@ -303,9 +309,7 @@ fun GraphFinderView(
                             ?: 0
                         val lineColor = edgeColors[childIndex.mod(edgeColors.size)]
                         val childPath = child.path
-                        val anchor = anchorToContent(
-                            rowAnchors["${parent.treeId}:${parent.nodeKey}:$childPath"]
-                        )
+                        val anchor = rowAnchors["${parent.treeId}:${parent.nodeKey}:$childPath"]
                         val start = anchor ?: Offset(parent.right, parent.centerY)
                         val end = Offset(child.x, child.y + 28.dp.toPx())
                         val (startControl, endControl) = navigationGraphEdgeControls(
@@ -443,7 +447,9 @@ fun GraphFinderView(
                                 rowAnchorScopeKey = scopeKey,
                                 onGraphRowAnchorChange = { scope, itemPath, offset ->
                                     if (scope == scopeKey) {
-                                        rowAnchors["$scope:$itemPath"] = offset
+                                        anchorToContent(offset)?.let { anchor ->
+                                            rowAnchors["$scope:$itemPath"] = anchor
+                                        }
                                     }
                                 },
                                 isTreeDragEnabled = false,
