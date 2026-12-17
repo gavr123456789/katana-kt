@@ -122,6 +122,19 @@ internal fun navigationGraphEdgeControls(
     return Offset(start.x + distance, start.y) to Offset(end.x - distance, end.y)
 }
 
+internal fun navigationGraphCameraScrollDelta(
+    eventType: PointerEventType,
+    scrollDelta: Offset,
+    panDelta: Offset,
+    wheelScrollScalePx: Float
+): Offset {
+    if (eventType == PointerEventType.PanMove) return panDelta
+    return Offset(
+        x = if (scrollDelta.x == 0f) 0f else -scrollDelta.x * wheelScrollScalePx,
+        y = if (scrollDelta.y == 0f) 0f else -scrollDelta.y * wheelScrollScalePx
+    )
+}
+
 internal fun navigationGraphAnchorToContent(
     anchor: Offset,
     canvasOrigin: Offset,
@@ -175,6 +188,7 @@ fun GraphFinderView(
     val verticalGap = 20.dp
     val rootGap = 48.dp
     val density = LocalDensity.current
+    val graphWheelScrollScalePx = with(density) { 10.dp.toPx() }
     val layoutInput = remember(state) { navigationGraphLayoutInput(state) }
     val layout = remember(
         layoutInput,
@@ -260,7 +274,7 @@ fun GraphFinderView(
                         change.consume()
                     }
                 }
-                .pointerInput(Unit) {
+                .pointerInput(graphWheelScrollScalePx) {
                     awaitPointerEventScope {
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Main)
@@ -268,7 +282,18 @@ fun GraphFinderView(
                             val scroll = event.changes.fold(Offset.Zero) { total, change ->
                                 total + change.scrollDelta
                             }
-                            if (abs(scroll.x) < 0.01f && abs(scroll.y) < 0.01f) continue
+                            val panDelta = event.changes.fold(Offset.Zero) { total, change ->
+                                total + change.panOffset
+                            }
+                            val cameraScrollDelta = navigationGraphCameraScrollDelta(
+                                eventType = event.type,
+                                scrollDelta = scroll,
+                                panDelta = panDelta,
+                                wheelScrollScalePx = graphWheelScrollScalePx
+                            )
+                            if (abs(cameraScrollDelta.x) < 0.01f &&
+                                abs(cameraScrollDelta.y) < 0.01f
+                            ) continue
                             val isOverCard = hoveredNodes.values.any { it }
                             if (isOverCard) continue
                             val liveCamera = camera.value
@@ -278,7 +303,7 @@ fun GraphFinderView(
                                 onCameraChange(liveCamera.copy(zoom = zoom))
                             } else {
                                 onCameraChange(
-                                    liveCamera.copy(offset = liveCamera.offset - scroll)
+                                    liveCamera.copy(offset = liveCamera.offset + cameraScrollDelta)
                                 )
                             }
                             event.changes.forEach { it.consume() }
@@ -344,6 +369,9 @@ fun GraphFinderView(
                     val directoryNode = tree.graph.node(layoutNode.nodeKey)
                     if (previewColumn == null && directoryNode == null) return@forEach
                     val scopeKey = "${layoutNode.treeId}:${layoutNode.nodeKey}"
+                    DisposableEffect(scopeKey) {
+                        onDispose { hoveredNodes.remove(scopeKey) }
+                    }
                     Box(
                         modifier = Modifier
                             .absoluteOffset(

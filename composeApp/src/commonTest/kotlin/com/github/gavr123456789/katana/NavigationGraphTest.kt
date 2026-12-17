@@ -1,6 +1,7 @@
 package com.github.gavr123456789.katana
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventType
 import com.github.gavr123456789.katana.models.ColumnData
 import com.github.gavr123456789.katana.models.ColumnType
 import com.github.gavr123456789.katana.models.FileSystemItem
@@ -179,6 +180,30 @@ class NavigationGraphTest {
         )
 
         assertEquals(Offset(80f, 40f), anchor)
+    }
+
+    @Test
+    fun graphWheelScrollUsesWheelScale() {
+        val delta = navigationGraphCameraScrollDelta(
+            eventType = PointerEventType.Scroll,
+            scrollDelta = Offset(0f, 1f),
+            panDelta = Offset.Zero,
+            wheelScrollScalePx = 20f
+        )
+
+        assertEquals(Offset(0f, -20f), delta)
+    }
+
+    @Test
+    fun graphPanScrollKeepsPixelDistance() {
+        val delta = navigationGraphCameraScrollDelta(
+            eventType = PointerEventType.PanMove,
+            scrollDelta = Offset.Zero,
+            panDelta = Offset(12f, -8f),
+            wheelScrollScalePx = 20f
+        )
+
+        assertEquals(Offset(12f, -8f), delta)
     }
 
     @Test

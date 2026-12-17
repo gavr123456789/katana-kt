@@ -3,6 +3,7 @@ package com.github.gavr123456789.katana.utils
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.format.TextStyle
 import java.util.Locale
 
 actual fun getDateGroup(timestamp: Long): String {
@@ -14,7 +15,12 @@ actual fun getDateGroup(timestamp: Long): String {
         date.isEqual(today.minusDays(1)) -> "Yesterday"
         date.isAfter(today.minusDays(7)) -> "Previous 7 Days"
         date.isAfter(today.minusDays(30)) -> "Previous 30 Days"
-        else -> "${date.month.name.lowercase().replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString() }} ${date.year}"
+        else -> {
+            val locale = Locale.getDefault()
+            val monthName = date.month.getDisplayName(TextStyle.FULL, locale)
+                .replaceFirstChar { it.titlecase(locale) }
+            "$monthName ${date.year}"
+        }
     }
 }
 
