@@ -1,6 +1,6 @@
 package com.github.gavr123456789.katana.models
 
-import com.github.gavr123456789.katana.data.withPinnedItemsFirst
+import com.github.gavr123456789.katana.data.sortDirectoryItems
 import com.github.gavr123456789.katana.isNotesFolder
 import com.github.gavr123456789.katana.utils.isAudioFile
 import com.github.gavr123456789.katana.utils.isVideoFile
@@ -10,7 +10,7 @@ import com.github.gavr123456789.katana.utils.isPdfFile
 import com.github.gavr123456789.katana.utils.isSqliteFile
 import com.github.gavr123456789.katana.utils.isTextFile
 import com.github.gavr123456789.katana.utils.FileTypeRegistry
-import com.github.gavr123456789.katana.utils.sortItems
+import com.github.gavr123456789.katana.utils.indexOfItemPath
 
 /** State changes caused by opening the current row in a navigation column. */
 data class OpenNavigationItemTransition(
@@ -203,13 +203,13 @@ fun sortDirectoryNavigationTransition(
 
     val oldSelectedIndex = tree.selectedIndices.getOrElse(location.columnIndex) { -1 }
     val selectedItem = currentData.items.getOrNull(oldSelectedIndex)
-    val sortedItems = withPinnedItemsFirst(
-        sortItems(currentData.items, sortType, newOrder),
+    val sortedItems = sortDirectoryItems(
+        currentData.items,
+        sortType,
+        newOrder,
         pinnedItems[currentData.path].orEmpty()
     )
-    val newSelectedIndex = selectedItem?.let { item ->
-        sortedItems.indexOfFirst { it.path == item.path }
-    } ?: -1
+    val newSelectedIndex = indexOfItemPath(sortedItems, selectedItem?.path)
     val updatedColumn = currentColumn.copy(
         data = currentData.copy(sortType = sortType, sortOrder = newOrder, items = sortedItems)
     )
@@ -226,8 +226,10 @@ fun sortDirectoryNavigationTransition(
                             loadedData.copy(
                                 sortType = sortType,
                                 sortOrder = newOrder,
-                                items = withPinnedItemsFirst(
-                                    sortItems(loadedData.items, sortType, newOrder),
+                                items = sortDirectoryItems(
+                                    loadedData.items,
+                                    sortType,
+                                    newOrder,
                                     pinnedItems[loadedData.path].orEmpty()
                                 )
                             )

@@ -1,10 +1,10 @@
 package com.github.gavr123456789.katana
 
-import com.github.gavr123456789.katana.data.withPinnedItemsFirst
+import com.github.gavr123456789.katana.data.sortDirectoryItems
 import com.github.gavr123456789.katana.models.ColumnData
 import com.github.gavr123456789.katana.models.ColumnType
 import com.github.gavr123456789.katana.models.FinderState
-import com.github.gavr123456789.katana.utils.sortItems
+import com.github.gavr123456789.katana.utils.reselectedItemIndex
 
 // re applies the saved sort and pins to every open directory after a pin toggle
 fun applyDirectoryPinsToState(
@@ -28,7 +28,7 @@ fun applyDirectoryPinsToState(
             val oldColumn = tree.columns.getOrNull(index)
             val newColumn = nextColumns.getOrNull(index)
             if (oldColumn is ColumnType.Directory && newColumn is ColumnType.Directory) {
-                remappedSelectedIndex(oldColumn.data, newColumn.data, selectedIndex)
+                reselectedItemIndex(oldColumn.data.items, selectedIndex, newColumn.data.items)
             } else {
                 selectedIndex
             }
@@ -41,7 +41,7 @@ fun applyDirectoryPinsToState(
                 changed = true
                 node.copy(
                     columnData = nextData,
-                    selectedIndex = remappedSelectedIndex(node.columnData, nextData, node.selectedIndex)
+                    selectedIndex = reselectedItemIndex(node.columnData.items, node.selectedIndex, nextData.items)
                 )
             }
         }
@@ -59,18 +59,12 @@ private fun repinnedColumnData(
     data: ColumnData,
     pinnedItems: Map<String, List<String>>
 ): ColumnData {
-    val items = withPinnedItemsFirst(
-        sortItems(data.items, data.sortType, data.sortOrder),
+    val items = sortDirectoryItems(
+        data.items,
+        data.sortType,
+        data.sortOrder,
         pinnedItems[data.path].orEmpty()
     )
     return if (items == data.items) data else data.copy(items = items)
 }
 
-private fun remappedSelectedIndex(
-    oldData: ColumnData,
-    newData: ColumnData,
-    selectedIndex: Int
-): Int {
-    val selectedPath = oldData.items.getOrNull(selectedIndex)?.path ?: return -1
-    return newData.items.indexOfFirst { it.path == selectedPath }
-}

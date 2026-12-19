@@ -1,7 +1,7 @@
 package com.github.gavr123456789.katana
 
 import com.github.gavr123456789.katana.data.DirectorySortPreference
-import com.github.gavr123456789.katana.data.withPinnedItemsFirst
+import com.github.gavr123456789.katana.data.sortDirectoryItems
 import com.github.gavr123456789.katana.models.ColumnData
 import com.github.gavr123456789.katana.models.isStructuredTreeFile
 import com.github.gavr123456789.katana.models.structuredTreeLocation
@@ -25,7 +25,8 @@ import com.github.gavr123456789.katana.utils.isPdfFile
 import com.github.gavr123456789.katana.utils.isSqliteFile
 import com.github.gavr123456789.katana.utils.FileTypeRegistry
 import com.github.gavr123456789.katana.utils.isTextFile
-import com.github.gavr123456789.katana.utils.sortItems
+import com.github.gavr123456789.katana.utils.indexOfItemPath
+import com.github.gavr123456789.katana.utils.reselectedItemIndex
 
 /** Rebuilds only trees whose open directories were affected by a non-remapping file operation. */
 fun rebuildAffectedNavigationTrees(
@@ -65,22 +66,21 @@ fun rebuildAffectedNavigationTrees(
             is ColumnType.Directory -> {
                 if (!isDirectory(rootColumn.path)) return@mapNotNull null
 
-                val rootItems = withPinnedItemsFirst(
-                    sortItems(
-                        listDirectory(rootColumn.data.path),
-                        rootColumn.data.sortType,
-                        rootColumn.data.sortOrder
-                    ),
+                val rootItems = sortDirectoryItems(
+                    listDirectory(rootColumn.data.path),
+                    rootColumn.data.sortType,
+                    rootColumn.data.sortOrder,
                     directoryPinnedItems[rootColumn.data.path].orEmpty()
                 )
-                val oldRootSelectedPath = rootColumn.data.items
-                    .getOrNull(tree.selectedIndices.getOrElse(0) { -1 })
-                    ?.path
                 val newColumns = mutableListOf<ColumnType>(
                     rootColumn.copy(data = rootColumn.data.copy(items = rootItems))
                 )
                 val newIndices = mutableListOf(
-                    oldRootSelectedPath?.let { path -> rootItems.indexOfFirst { it.path == path } } ?: -1
+                    reselectedItemIndex(
+                        rootColumn.data.items,
+                        tree.selectedIndices.getOrElse(0) { -1 },
+                        rootItems
+                    )
                 )
 
                 var currentColumnIndex = 0
@@ -114,8 +114,10 @@ fun rebuildAffectedNavigationTrees(
                                 ColumnType.Directory(
                                     ColumnData(
                                         path = selectedItem.path,
-                                        items = withPinnedItemsFirst(
-                                            sortItems(items, sortType, sortOrder),
+                                        items = sortDirectoryItems(
+                                            items,
+                                            sortType,
+                                            sortOrder,
                                             directoryPinnedItems[selectedItem.path].orEmpty()
                                         ),
                                         sortType = sortType,
@@ -139,12 +141,11 @@ fun rebuildAffectedNavigationTrees(
 
                     newColumns += nextColumn
                     if (nextColumn is ColumnType.Directory) {
-                        val oldSelectedPath = oldNextDirectory?.data?.items
-                            ?.getOrNull(tree.selectedIndices.getOrElse(nextColumnIndex) { -1 })
-                            ?.path
-                        newIndices += oldSelectedPath?.let { path ->
-                            nextColumn.data.items.indexOfFirst { it.path == path }
-                        } ?: -1
+                        newIndices += reselectedItemIndex(
+                            oldNextDirectory?.data?.items.orEmpty(),
+                            tree.selectedIndices.getOrElse(nextColumnIndex) { -1 },
+                            nextColumn.data.items
+                        )
                     } else {
                         newIndices += -1
                     }
@@ -177,21 +178,17 @@ internal fun mapColumnAfterPathChanges(
             if (!column.path.contains('\\') && mappedPath.isBlank()) {
                 return null
             }
-            val items = withPinnedItemsFirst(
-                sortItems(
-                    listDirectory(mappedPath),
-                    column.data.sortType,
-                    column.data.sortOrder
-                ),
+            val items = sortDirectoryItems(
+                listDirectory(mappedPath),
+                column.data.sortType,
+                column.data.sortOrder,
                 pinnedItems[mappedPath].orEmpty()
             )
             val oldSelectedPath = column.data.items
                 .getOrNull(oldSelectedIndex)
                 ?.path
                 ?.let { remapFilePath(it, mappings) }
-            val selectedIndex = oldSelectedPath?.let { selectedPath ->
-                items.indexOfFirst { it.path == selectedPath }
-            } ?: -1
+            val selectedIndex = indexOfItemPath(items, oldSelectedPath)
             ColumnType.Directory(column.data.copy(path = mappedPath, items = items)) to selectedIndex
         }
         is ColumnType.StructuredPreview -> {

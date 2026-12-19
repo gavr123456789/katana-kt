@@ -32,13 +32,7 @@ class SettingsManager(
 
             return json.decodeFromString<AppSettings>(content).let { loaded ->
                 writesBlockedByLoadError = false
-                loaded.copy(
-                    favoritePaths = normalizeFavoritePaths(loaded.favoritePaths),
-                    collapsedDirectoryGroups = normalizeCollapsedDirectoryGroups(loaded.collapsedDirectoryGroups),
-                    directorySortPreferences = normalizeDirectorySortPreferences(loaded.directorySortPreferences),
-                    directoryPinnedItems = normalizeDirectoryPinnedItems(loaded.directoryPinnedItems),
-                    themes = normalizeThemes(loaded.themes)
-                )
+                normalize(loaded)
             }
         } catch (e: Exception) {
             writesBlockedByLoadError = true
@@ -51,19 +45,21 @@ class SettingsManager(
         if (writesBlockedByLoadError) return false
         return try {
             if (!fileSystemProvider.ensureDirectoryExists(dbDir)) return false
-            val content = json.encodeToString(settings.copy(
-                favoritePaths = normalizeFavoritePaths(settings.favoritePaths),
-                collapsedDirectoryGroups = normalizeCollapsedDirectoryGroups(settings.collapsedDirectoryGroups),
-                directorySortPreferences = normalizeDirectorySortPreferences(settings.directorySortPreferences),
-                directoryPinnedItems = normalizeDirectoryPinnedItems(settings.directoryPinnedItems),
-                themes = normalizeThemes(settings.themes)
-            ))
+            val content = json.encodeToString(normalize(settings))
             fileSystemProvider.writeText(settingsPath, content)
         } catch (e: Exception) {
             e.printStackTrace()
             false
         }
     }
+
+    private fun normalize(settings: AppSettings): AppSettings = settings.copy(
+        favoritePaths = normalizeFavoritePaths(settings.favoritePaths),
+        collapsedDirectoryGroups = normalizeCollapsedDirectoryGroups(settings.collapsedDirectoryGroups),
+        directorySortPreferences = normalizeDirectorySortPreferences(settings.directorySortPreferences),
+        directoryPinnedItems = normalizeDirectoryPinnedItems(settings.directoryPinnedItems),
+        themes = normalizeThemes(settings.themes)
+    )
 
     private fun normalizeThemes(themes: List<ThemeDefinition>): List<ThemeDefinition> {
         if (themes.isNotEmpty()) return themes

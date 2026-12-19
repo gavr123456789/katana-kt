@@ -2,8 +2,11 @@ package com.github.gavr123456789.katana.data
 
 import com.github.gavr123456789.katana.models.ColumnData
 import com.github.gavr123456789.katana.models.FileSystemItem
+import com.github.gavr123456789.katana.models.SortOrder
+import com.github.gavr123456789.katana.models.SortType
 import com.github.gavr123456789.katana.remapFilePath
 import com.github.gavr123456789.katana.utils.getParentPath
+import com.github.gavr123456789.katana.utils.sortItems
 
 typealias DirectoryPinnedItems = Map<String, List<String>>
 
@@ -88,3 +91,14 @@ fun withPinnedItemsFirst(
     if (items.none { it.path in pinned }) return items
     return items.filter { it.path in pinned } + items.filterNot { it.path in pinned }
 }
+
+// sorts items and keeps pinned ones on top
+fun sortDirectoryItems(
+    items: List<FileSystemItem>,
+    sortType: SortType,
+    sortOrder: SortOrder,
+    pinnedItems: List<String>
+): List<FileSystemItem> = withPinnedItemsFirst(
+    sortItems(items, sortType, sortOrder),
+    pinnedItems
+)

@@ -65,8 +65,8 @@ import com.github.gavr123456789.katana.data.WorkspaceState
 import com.github.gavr123456789.katana.data.applyDirectoryPinnedItems
 import com.github.gavr123456789.katana.data.applyDirectorySortPreference
 import com.github.gavr123456789.katana.data.remapFileOperationSettings
+import com.github.gavr123456789.katana.data.sortDirectoryItems
 import com.github.gavr123456789.katana.data.toggleDirectoryPinnedItems
-import com.github.gavr123456789.katana.data.withPinnedItemsFirst
 import com.github.gavr123456789.katana.data.updateCollapsedDirectoryGroups
 import com.github.gavr123456789.katana.isNotesFolder
 import com.github.gavr123456789.katana.models.*
@@ -679,14 +679,13 @@ fun ColumnFinder(
         }
     }
 
-    fun launchIoTask(label: String, task: suspend () -> Unit): Boolean {
+    fun launchIoTask(label: String, task: suspend () -> Unit) {
         ioTaskQueue = ioTaskQueue + IoTaskRequest(label, task)
         if (ioTaskLabel == null) {
             startNextIoTask()
         } else {
             showSnackbar("Operation queued")
         }
-        return true
     }
     val reportOperationResult: (FileOperationResult) -> Unit = { result ->
         val firstFailure = result.failures.firstOrNull()?.message
@@ -2149,7 +2148,7 @@ fun ColumnFinder(
                             paths = selectedFiles.toList(),
                             pattern = renamePattern.text
                         )
-                        val started = launchIoTask("Renaming ${renameTargets.size} item(s)") {
+                        launchIoTask("Renaming ${renameTargets.size} item(s)") {
                             val result = withContext(Dispatchers.IO) {
                                 fileOperationService.rename(renameTargets)
                             }
@@ -2161,10 +2160,8 @@ fun ColumnFinder(
                             selectionAnchor = null
                             isActionBarVisible = false
                         }
-                        if (started) {
-                            showRenameDialog = false
-                            renamePattern = TextFieldValue("")
-                        }
+                        showRenameDialog = false
+                        renamePattern = TextFieldValue("")
                     },
                     onDismiss = {
                         showRenameDialog = false
@@ -2204,7 +2201,7 @@ fun ColumnFinder(
                         }
                         val itemName = createItemName
                         val label = if (grouping) "Creating folder and moving items" else if (folder) "Creating folder" else "Creating file"
-                        val started = launchIoTask(label) {
+                        launchIoTask(label) {
                             val result = withContext(Dispatchers.IO) {
                                 if (folder) {
                                     fileOperationService.createDirectory(createParentDirectory, itemName)
@@ -2264,12 +2261,10 @@ fun ColumnFinder(
                                 }
                             }
                         }
-                        if (started) {
-                            createDialogFolder = null
-                            createItemName = ""
-                            createFolderFromSelectionPaths = null
-                            createFolderParentPath = null
-                        }
+                        createDialogFolder = null
+                        createItemName = ""
+                        createFolderFromSelectionPaths = null
+                        createFolderParentPath = null
                     }
                 )
             }
@@ -3586,12 +3581,10 @@ fun ColumnFinder(
                                                 loadedData.copy(
                                                     sortType = inheritedPreference.sortType,
                                                     sortOrder = inheritedPreference.sortOrder,
-                                                    items = withPinnedItemsFirst(
-                                                        sortItems(
-                                                            loadedData.items,
-                                                            inheritedPreference.sortType,
-                                                            inheritedPreference.sortOrder
-                                                        ),
+                                                    items = sortDirectoryItems(
+                                                        loadedData.items,
+                                                        inheritedPreference.sortType,
+                                                        inheritedPreference.sortOrder,
                                                         settings.directoryPinnedItems[path].orEmpty()
                                                     )
                                                 )
@@ -4083,8 +4076,10 @@ fun ColumnFinder(
                                                     val sortedData = column.data.copy(
                                                         sortType = sortType,
                                                         sortOrder = sortOrder,
-                                                        items = withPinnedItemsFirst(
-                                                            sortItems(column.data.items, sortType, sortOrder),
+                                                        items = sortDirectoryItems(
+                                                            column.data.items,
+                                                            sortType,
+                                                            sortOrder,
                                                             settings.directoryPinnedItems[column.data.path].orEmpty()
                                                         )
                                                     )

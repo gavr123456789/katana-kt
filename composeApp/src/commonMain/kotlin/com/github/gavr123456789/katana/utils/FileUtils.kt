@@ -331,6 +331,17 @@ fun getParentPath(path: String): String {
     return if (lastSeparator >= 0) path.substring(0, lastSeparator) else ""
 }
 
+// finds the first item with the given path
+fun indexOfItemPath(items: List<FileSystemItem>, path: String?): Int =
+    if (path == null) -1 else items.indexOfFirst { it.path == path }
+
+// keeps the selected row by finding its old path in the new items
+fun reselectedItemIndex(
+    oldItems: List<FileSystemItem>,
+    oldSelectedIndex: Int,
+    newItems: List<FileSystemItem>
+): Int = indexOfItemPath(newItems, oldItems.getOrNull(oldSelectedIndex)?.path)
+
 fun isSameOrDescendantPath(rootPath: String, candidatePath: String): Boolean {
     val root = rootPath.replace('\\', '/').trimEnd('/')
     val candidate = candidatePath.replace('\\', '/')
