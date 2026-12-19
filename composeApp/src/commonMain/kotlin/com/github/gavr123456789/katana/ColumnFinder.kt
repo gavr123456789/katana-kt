@@ -81,14 +81,12 @@ import com.github.gavr123456789.katana.ui.dialogs.SettingsDialog
 import com.github.gavr123456789.katana.ui.dialogs.TrashDialog
 import com.github.gavr123456789.katana.ui.getDimensions
 import com.github.gavr123456789.katana.utils.*
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -192,11 +190,6 @@ private data class ColumnFinderStartupData(
     val activeWorkspaceId: String,
     val activeSession: SessionState?,
     val state: FinderState
-)
-
-private data class IoTaskRequest(
-    val label: String,
-    val task: suspend () -> Unit
 )
 
 private const val BOOK_PROGRESS_FLUSH_INTERVAL_MS = 3_000L
@@ -651,41 +644,13 @@ fun ColumnFinder(
         coroutineScope.launch { snackbarHostState.showSnackbar(message) }
     }
 
-    // label of the running long-running operation, null while idle
-    var ioTaskLabel by remember { mutableStateOf<String?>(null) }
-    var ioTaskProgress by remember { mutableStateOf<Float?>(null) }
-    var ioTaskQueue by remember { mutableStateOf(emptyList<IoTaskRequest>()) }
-
-    fun startNextIoTask() {
-        val nextTask = ioTaskQueue.firstOrNull() ?: return
-        ioTaskQueue = ioTaskQueue.drop(1)
-        ioTaskLabel = nextTask.label
-        ioTaskProgress = null
-        coroutineScope.launch {
-            try {
-                nextTask.task()
-            } catch (t: Throwable) {
-                if (t is CancellationException) {
-                    ensureActive()
-                }
-                if (t !is CancellationException) {
-                    showSnackbar(t.message ?: "Operation failed")
-                }
-            } finally {
-                ioTaskLabel = null
-                ioTaskProgress = null
-                startNextIoTask()
-            }
-        }
-    }
-
-    fun launchIoTask(label: String, task: suspend () -> Unit) {
-        ioTaskQueue = ioTaskQueue + IoTaskRequest(label, task)
-        if (ioTaskLabel == null) {
-            startNextIoTask()
-        } else {
-            showSnackbar("Operation queued")
-        }
+    // runs one long operation at a time and queues the rest
+    val ioTaskQueue = remember {
+        IoTaskQueue(
+            scope = coroutineScope,
+            onTaskFailed = showSnackbar,
+            onTaskQueued = { showSnackbar("Operation queued") }
+        )
     }
     val reportOperationResult: (FileOperationResult) -> Unit = { result ->
         val firstFailure = result.failures.firstOrNull()?.message
@@ -1240,16 +1205,16 @@ fun ColumnFinder(
 
     suspend fun executeTransfer(plan: FileOperationPlan, policy: ConflictPolicy): FileOperationResult {
         val totalSteps = plan.steps.size
-        ioTaskProgress = if (totalSteps > 0) 0f else null
+        ioTaskQueue.updateProgress(if (totalSteps > 0) 0f else null)
         val result = withContext(Dispatchers.IO) {
             fileOperationService.execute(
                 plan = plan.copy(conflictPolicy = policy),
                 onProgress = { progress ->
-                    if (totalSteps > 0) ioTaskProgress = progress.fraction
+                    if (totalSteps > 0) ioTaskQueue.updateProgress(progress.fraction)
                 }
             )
         }
-        if (totalSteps > 0) ioTaskProgress = 1f
+        if (totalSteps > 0) ioTaskQueue.updateProgress(1f)
         reportOperationResult(result)
         syncStateAfterChange(result)
         if (showSelectedFilesDialog && result.successful > 0 && plan.operation == FileOperation.MOVE) {
@@ -1279,7 +1244,7 @@ fun ColumnFinder(
             } else {
                 val sources = selectedFiles.toList()
                 val label = (if (operation == FileOperation.COPY) "Copying" else "Moving") + " ${sources.size} item(s)"
-                launchIoTask(label) {
+                ioTaskQueue.enqueue(label) {
                     val plan = withContext(Dispatchers.IO) {
                         fileOperationService.plan(
                             operation = operation,
@@ -1547,7 +1512,7 @@ fun ColumnFinder(
                     }
                 }
             requestDirtyEditorDecision(affectedDirtyEditors) {
-                launchIoTask("Deleting ${sources.size} item(s)") {
+                ioTaskQueue.enqueue("Deleting ${sources.size} item(s)") {
                     val result = withContext(Dispatchers.IO) {
                         val plan = fileOperationService.plan(
                             operation = FileOperation.DELETE,
@@ -1576,7 +1541,7 @@ fun ColumnFinder(
 
     val extractSelectedArchives: () -> Unit = {
         if (extractableSelectedArchives.isNotEmpty()) {
-            launchIoTask("Extracting ${extractableSelectedArchives.size} archive(s)") {
+            ioTaskQueue.enqueue("Extracting ${extractableSelectedArchives.size} archive(s)") {
                 val result = withContext(Dispatchers.IO) {
                     fileOperationService.extractArchives(extractableSelectedArchives)
                 }
@@ -1590,7 +1555,7 @@ fun ColumnFinder(
     val trashSelectionPanelPending: (Collection<String>) -> Unit = { paths ->
         val targets = paths.filter { it.isNotBlank() }.distinct()
         if (targets.isNotEmpty()) {
-            launchIoTask("Moving ${targets.size} item(s) to trash") {
+            ioTaskQueue.enqueue("Moving ${targets.size} item(s) to trash") {
                 val result = withContext(Dispatchers.IO) {
                     val plan = fileOperationService.plan(FileOperation.DELETE, sources = targets)
                     fileOperationService.execute(plan)
@@ -1616,7 +1581,7 @@ fun ColumnFinder(
             } else {
                 activePath
             }
-            launchIoTask("Archiving ${sources.size} item(s)") {
+            ioTaskQueue.enqueue("Archiving ${sources.size} item(s)") {
                 val result = withContext(Dispatchers.IO) {
                     fileOperationService.createArchive(sources, destinationDirectory)
                 }
@@ -1943,7 +1908,7 @@ fun ColumnFinder(
                     val sources = clipboardFiles
                     val operation = if (mode == ClipboardMode.COPY) FileOperation.COPY else FileOperation.MOVE
                     val noun = if (operation == FileOperation.COPY) "Copying" else "Moving"
-                    launchIoTask("$noun ${sources.size} item(s)") {
+                    ioTaskQueue.enqueue("$noun ${sources.size} item(s)") {
                         val plan = withContext(Dispatchers.IO) {
                             fileOperationService.plan(
                                 operation = operation,
@@ -2034,7 +1999,7 @@ fun ColumnFinder(
         }
     }
 
-    val fileShortcutsEnabled = ioTaskLabel == null && !showRenameDialog &&
+    val fileShortcutsEnabled = !ioTaskQueue.isRunning && !showRenameDialog &&
         createDialogFolder == null &&
         !showTrashDialog &&
         pendingDirtyEditorAction == null &&
@@ -2131,10 +2096,10 @@ fun ColumnFinder(
 
             // loading strip that slides out from the action bar while a long operation runs
             OperationProgressStrip(
-                label = ioTaskLabel.orEmpty(),
-                visible = ioTaskLabel != null,
-                progress = ioTaskProgress,
-                queuedCount = ioTaskQueue.size
+                label = ioTaskQueue.label.orEmpty(),
+                visible = ioTaskQueue.isRunning,
+                progress = ioTaskQueue.progress,
+                queuedCount = ioTaskQueue.queuedCount
             )
 
             // Rename Dialog
@@ -2148,7 +2113,7 @@ fun ColumnFinder(
                             paths = selectedFiles.toList(),
                             pattern = renamePattern.text
                         )
-                        launchIoTask("Renaming ${renameTargets.size} item(s)") {
+                        ioTaskQueue.enqueue("Renaming ${renameTargets.size} item(s)") {
                             val result = withContext(Dispatchers.IO) {
                                 fileOperationService.rename(renameTargets)
                             }
@@ -2201,7 +2166,7 @@ fun ColumnFinder(
                         }
                         val itemName = createItemName
                         val label = if (grouping) "Creating folder and moving items" else if (folder) "Creating folder" else "Creating file"
-                        launchIoTask(label) {
+                        ioTaskQueue.enqueue(label) {
                             val result = withContext(Dispatchers.IO) {
                                 if (folder) {
                                     fileOperationService.createDirectory(createParentDirectory, itemName)
@@ -2273,7 +2238,7 @@ fun ColumnFinder(
                 TrashDialog(
                     listing = trashListing,
                     onRestore = { item ->
-                        launchIoTask("Restoring item") {
+                        ioTaskQueue.enqueue("Restoring item") {
                             val result = withContext(Dispatchers.IO) {
                                 fileOperationService.restore(item.trashedPath, item.originalPath)
                             }
@@ -2395,7 +2360,7 @@ fun ColumnFinder(
                             val wasPastePlan = pendingClipboardPastePlan == plan
                             pendingClipboardPastePlan = null
                             val verb = if (plan.operation == FileOperation.COPY) "Copying" else "Moving"
-                            launchIoTask("$verb ${plan.steps.size} item(s)") {
+                            ioTaskQueue.enqueue("$verb ${plan.steps.size} item(s)") {
                                 val result = executeTransfer(plan, policy)
                                 if (wasPastePlan && plan.operation == FileOperation.MOVE && result.pathMappings.isNotEmpty()) {
                                     val movedPaths = result.pathMappings.values.toSet()
@@ -2404,7 +2369,7 @@ fun ColumnFinder(
                                 }
                             }
                         } else if (restoreItem != null) {
-                            launchIoTask("Restoring item") {
+                            ioTaskQueue.enqueue("Restoring item") {
                                 val result = withContext(Dispatchers.IO) {
                                     fileOperationService.restore(
                                         restoreItem.trashedPath,
