@@ -60,6 +60,14 @@ data class FileOperationResult(
     }
 }
 
+data class FileOperationProgress(
+    val completed: Int,
+    val total: Int
+) {
+    val fraction: Float
+        get() = if (total == 0) 0f else completed.toFloat() / total
+}
+
 data class TrashedItem(
     val trashedPath: String,
     val originalPath: String,
@@ -139,6 +147,10 @@ expect class FileOperationService(trashDirectory: String? = null) {
     ): FileOperationPlan
 
     fun execute(plan: FileOperationPlan): FileOperationResult
+    fun execute(
+        plan: FileOperationPlan,
+        onProgress: (FileOperationProgress) -> Unit
+    ): FileOperationResult
     fun rename(targets: Map<String, String>): FileOperationResult
     fun createFile(
         parentDirectory: String,

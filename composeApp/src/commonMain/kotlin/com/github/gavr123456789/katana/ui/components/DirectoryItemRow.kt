@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -48,6 +49,7 @@ fun FileItemRow(
     isMultiSelected: Boolean,
     isPending: Boolean = false,
     isKeyboardFocused: Boolean,
+    isPinned: Boolean = false,
     dimensions: UiDimensions,
     sizeShare: Float? = null,
     sizeBytes: Long? = null,
@@ -202,6 +204,15 @@ fun FileItemRow(
                         fileItem.isDirectory -> MaterialTheme.colorScheme.primary
                         else -> MaterialTheme.colorScheme.onSurface
                     }
+                )
+            }
+
+            if (isPinned) {
+                Icon(
+                    imageVector = Icons.Filled.Star,
+                    contentDescription = "Pinned item",
+                    modifier = Modifier.padding(end = 4.dp).size(13.dp),
+                    tint = MaterialTheme.colorScheme.tertiary
                 )
             }
 

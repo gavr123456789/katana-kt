@@ -4,6 +4,9 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -26,13 +29,22 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.github.gavr123456789.katana.data.FinderNavigationMode
@@ -58,7 +70,7 @@ fun FavoritesSidebar(
     onRemove: (String) -> Unit,
     onReorder: (String, Int) -> Unit,
     onOpenWorkspace: (String) -> Unit,
-    onRenameWorkspace: (String) -> Unit,
+    onRenameWorkspace: (String, String) -> Unit,
     onAddWorkspace: () -> Unit,
     onRemoveWorkspace: (String) -> Unit,
     onReorderWorkspace: (String, Int) -> Unit,
@@ -203,6 +215,19 @@ fun FavoritesSidebar(
                         }
                     } else {
                         itemsIndexed(workspaces, key = { _, workspace -> "workspace:${workspace.id}" }) { _, workspace ->
+                            var editing by remember(workspace.id) { mutableStateOf(false) }
+                            var draft by remember(workspace.id) { mutableStateOf(workspace.name) }
+                            var hadFocus by remember(workspace.id) { mutableStateOf(false) }
+                            val focusRequester = remember { FocusRequester() }
+                            fun save() {
+                                if (!editing) return
+                                editing = false
+                                hadFocus = false
+                                onRenameWorkspace(workspace.id, draft.trim().ifEmpty { "Workspace" })
+                            }
+                            LaunchedEffect(editing) {
+                                if (editing) focusRequester.requestFocus()
+                            }
                             val itemKey = "workspace:${workspace.id}"
                             val isActive = workspace.id == activeWorkspaceId
                             val rowOffset = listState.layoutInfo.visibleItemsInfo
@@ -266,19 +291,52 @@ fun FavoritesSidebar(
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth()
-                                        .clickable { onOpenWorkspace(workspace.id) }
+                                        .clickable { if (!editing) onOpenWorkspace(workspace.id) }
                                         .padding(start = 8.dp, end = 2.dp, top = 5.dp, bottom = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(Icons.Filled.Workspaces, contentDescription = "Workspace", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                                    Text(
-                                        text = workspace.name,
-                                        modifier = Modifier.weight(1f).padding(start = 7.dp, end = 2.dp),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
-                                    IconButton(onClick = { onRenameWorkspace(workspace.id) }, modifier = Modifier.size(30.dp)) {
+                                    if (editing) {
+                                        BasicTextField(
+                                            value = draft,
+                                            onValueChange = { draft = it },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(start = 7.dp, end = 2.dp)
+                                                .focusRequester(focusRequester)
+                                                .onFocusChanged { state ->
+                                                    hadFocus = state.isFocused || hadFocus
+                                                    if (hadFocus && !state.isFocused) save()
+                                                }
+                                                .onPreviewKeyEvent { event ->
+                                                    if (event.type == KeyEventType.KeyDown &&
+                                                        (event.key == Key.Enter || event.key == Key.NumPadEnter)
+                                                    ) {
+                                                        save()
+                                                        true
+                                                    } else false
+                                                },
+                                            singleLine = true,
+                                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                            keyboardActions = KeyboardActions(onDone = { save() }),
+                                            textStyle = MaterialTheme.typography.labelLarge.copy(
+                                                color = if (isActive) {
+                                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                }
+                                            )
+                                        )
+                                    } else {
+                                        Text(
+                                            text = workspace.name,
+                                            modifier = Modifier.weight(1f).padding(start = 7.dp, end = 2.dp),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
+                                    }
+                                    IconButton(onClick = { editing = true; draft = workspace.name }, modifier = Modifier.size(30.dp)) {
                                         Icon(Icons.Filled.Edit, contentDescription = "Rename ${workspace.name}", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     if (workspaces.size > 1) {

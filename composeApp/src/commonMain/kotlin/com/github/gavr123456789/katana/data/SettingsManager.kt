@@ -36,6 +36,7 @@ class SettingsManager(
                     favoritePaths = normalizeFavoritePaths(loaded.favoritePaths),
                     collapsedDirectoryGroups = normalizeCollapsedDirectoryGroups(loaded.collapsedDirectoryGroups),
                     directorySortPreferences = normalizeDirectorySortPreferences(loaded.directorySortPreferences),
+                    directoryPinnedItems = normalizeDirectoryPinnedItems(loaded.directoryPinnedItems),
                     themes = normalizeThemes(loaded.themes)
                 )
             }
@@ -54,6 +55,7 @@ class SettingsManager(
                 favoritePaths = normalizeFavoritePaths(settings.favoritePaths),
                 collapsedDirectoryGroups = normalizeCollapsedDirectoryGroups(settings.collapsedDirectoryGroups),
                 directorySortPreferences = normalizeDirectorySortPreferences(settings.directorySortPreferences),
+                directoryPinnedItems = normalizeDirectoryPinnedItems(settings.directoryPinnedItems),
                 themes = normalizeThemes(settings.themes)
             ))
             fileSystemProvider.writeText(settingsPath, content)

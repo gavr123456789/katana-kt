@@ -8,6 +8,7 @@ import com.github.gavr123456789.katana.data.SavedColumn
 import com.github.gavr123456789.katana.data.SavedColumnType
 import com.github.gavr123456789.katana.data.SavedNavigationGraph
 import com.github.gavr123456789.katana.data.SavedNavigationGraphNode
+import com.github.gavr123456789.katana.data.applyDirectoryPinnedItems
 import com.github.gavr123456789.katana.data.applyDirectorySortPreference
 import com.github.gavr123456789.katana.models.ColumnData
 import com.github.gavr123456789.katana.models.ColumnType
@@ -37,10 +38,14 @@ import com.github.gavr123456789.katana.utils.isVideoFile
 internal fun loadColumnWithSavedSort(
     path: String,
     directoryListingCache: DirectoryListingCache,
-    preferences: Map<String, DirectorySortPreference>
-): ColumnData = applyDirectorySortPreference(
-    ColumnData(path = path, items = directoryListingCache.listFiles(path)),
-    preferences[path]
+    preferences: Map<String, DirectorySortPreference>,
+    pinnedItems: Map<String, List<String>>
+): ColumnData = applyDirectoryPinnedItems(
+    applyDirectorySortPreference(
+        ColumnData(path = path, items = directoryListingCache.listFiles(path)),
+        preferences[path]
+    ),
+    pinnedItems[path].orEmpty()
 )
 
 private fun addPreviewColumn(
@@ -90,7 +95,7 @@ internal fun restoredFinderState(
                     if (fileSystemProvider.isDirectory(savedCol.path)) {
                         restoredColumns.add(
                             ColumnType.Directory(
-                                loadColumnWithSavedSort(savedCol.path, directoryListingCache, settings.directorySortPreferences),
+                                loadColumnWithSavedSort(savedCol.path, directoryListingCache, settings.directorySortPreferences, settings.directoryPinnedItems),
                                 isPinned = savedCol.isPinned
                             )
                         )
@@ -157,7 +162,7 @@ internal fun restoredFinderState(
     } else if (lastSession != null) {
         lastSession.expandedPaths.forEach { path ->
             if (fileSystemProvider.isDirectory(path)) {
-                val loadedData = loadColumnWithSavedSort(path, directoryListingCache, settings.directorySortPreferences)
+                val loadedData = loadColumnWithSavedSort(path, directoryListingCache, settings.directorySortPreferences, settings.directoryPinnedItems)
                 restoredColumns.add(
                     if (isNotesFolder(loadedData.items)) {
                         ColumnType.NotesPreview(path, getFileName(path))
@@ -208,7 +213,7 @@ internal fun restoredFinderState(
     if (restoredColumns.isEmpty()) {
         val savedStartPath = lastSession?.currentPath?.takeIf(fileSystemProvider::isDirectory)
         val startPath = savedStartPath ?: fileSystemProvider.getUserHome()
-        restoredColumns.add(ColumnType.Directory(loadColumnWithSavedSort(startPath, directoryListingCache, settings.directorySortPreferences)))
+        restoredColumns.add(ColumnType.Directory(loadColumnWithSavedSort(startPath, directoryListingCache, settings.directorySortPreferences, settings.directoryPinnedItems)))
         restoredIndices.add(-1)
         restoredTreeIds.add(null)
     }
@@ -245,7 +250,8 @@ private fun restoreNavigationGraphs(
             val data = loadColumnWithSavedSort(
                 savedNode.path,
                 directoryListingCache,
-                settings.directorySortPreferences
+                settings.directorySortPreferences,
+                settings.directoryPinnedItems
             )
             NavigationGraphNodeState(
                 key = navigationGraphKey(savedNode.path),

@@ -195,7 +195,13 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
         }
     }
 
-    actual fun execute(plan: FileOperationPlan): FileOperationResult {
+    actual fun execute(plan: FileOperationPlan): FileOperationResult =
+        execute(plan) {}
+
+    actual fun execute(
+        plan: FileOperationPlan,
+        onProgress: (FileOperationProgress) -> Unit
+    ): FileOperationResult {
         if (plan.operation != FileOperation.COPY &&
             plan.operation != FileOperation.MOVE &&
             plan.operation != FileOperation.DELETE
@@ -217,7 +223,11 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
         val mappings = linkedMapOf<String, String>()
         val affectedDirectories = linkedSetOf<String>()
 
-        plan.steps.forEach { step ->
+        val totalSteps = plan.steps.size
+        plan.steps.forEachIndexed { stepIndex, step ->
+            if (stepIndex > 0) {
+                onProgress(FileOperationProgress(stepIndex, totalSteps))
+            }
             val source = normalizeAbsolutePath(step.source)
             val destination = step.destination?.let(::normalizeAbsolutePath)
             source?.let { affectedDirectories += parentPath(it) }
@@ -225,7 +235,7 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
 
             if (step.conflict && plan.conflictPolicy == ConflictPolicy.SKIP) {
                 skipped++
-                return@forEach
+                return@forEachIndexed
             }
             if (step.skipReason != null) {
                 if (step.isFailure) {
@@ -234,22 +244,22 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
                 } else {
                     skipped++
                 }
-                return@forEach
+                return@forEachIndexed
             }
             if (source == null || (plan.operation != FileOperation.DELETE && destination == null)) {
                 failedCount++
                 failures += FileOperationFailure(step.source, "Invalid transfer path")
-                return@forEach
+                return@forEachIndexed
             }
             if (plan.operation != FileOperation.DELETE && isAppTrashPath(source)) {
                 failedCount++
                 failures += FileOperationFailure(step.source, "App-trash paths cannot be copied or moved directly")
-                return@forEach
+                return@forEachIndexed
             }
             if (plan.operation != FileOperation.DELETE && destination?.let(::isInsideAppTrash) == true) {
                 failedCount++
                 failures += FileOperationFailure(step.source, "App trash cannot be a transfer destination")
-                return@forEach
+                return@forEachIndexed
             }
 
             val outcome = if (plan.operation == FileOperation.DELETE) {
@@ -273,6 +283,8 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
                 outcome.destination?.let { mappings[source] = it }
             }
         }
+
+        onProgress(FileOperationProgress(totalSteps, totalSteps))
 
         return FileOperationResult(
             operation = plan.operation.name,

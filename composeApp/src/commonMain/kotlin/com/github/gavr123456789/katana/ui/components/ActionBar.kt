@@ -21,6 +21,8 @@ fun ActionBar(
     selectedCount: Int,
     visible: Boolean,
     onCopy: () -> Unit,
+    allSelectedPinned: Boolean = false,
+    onTogglePinned: () -> Unit = {},
     onRename: () -> Unit,
     onMove: () -> Unit,
     onShowSelectedFiles: () -> Unit,
@@ -80,6 +82,13 @@ fun ActionBar(
                     }
                 }
 
+                ActionBarButton(
+                    if (allSelectedPinned) Icons.Filled.Star else Icons.Filled.StarBorder,
+                    if (allSelectedPinned) "Unpin from top" else "Pin to top",
+                    shortcut("P"),
+                    onTogglePinned
+                )
+                VerticalDivider(modifier = Modifier.height(20.dp))
                 ActionBarButton(Icons.Filled.ContentCopy, "Copy", shortcut("C"), onCopy)
                 VerticalDivider(modifier = Modifier.height(20.dp))
                 ActionBarButton(Icons.Filled.Edit, "Rename", "F2", onRename)

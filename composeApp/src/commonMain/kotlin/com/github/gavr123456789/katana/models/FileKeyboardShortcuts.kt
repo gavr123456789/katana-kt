@@ -11,6 +11,7 @@ enum class FileKeyboardCommand {
     NEW_FOLDER,
     DELETE,
     TOGGLE_FAVORITES,
+    TOGGLE_PINNED,
     ARCHIVE,
     EXTRACT
 }
@@ -44,6 +45,7 @@ fun fileKeyboardCommand(
 
     return when (key) {
         Key.C -> FileKeyboardCommand.COPY
+        Key.P -> FileKeyboardCommand.TOGGLE_PINNED
         Key.X -> FileKeyboardCommand.CUT
         Key.V -> FileKeyboardCommand.PASTE
         Key.N -> if (shiftPressed) FileKeyboardCommand.NEW_FOLDER else FileKeyboardCommand.NEW_FILE

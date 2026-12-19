@@ -509,10 +509,11 @@ class StructuredTreeJvmTest {
             selectedIndices = listOf(-1)
         )
 
-                val rebuilt = rebuildAffectedNavigationTrees(
+        val rebuilt = rebuildAffectedNavigationTrees(
             state = state,
             affectedDirectories = setOf(getParentPath(file)),
             directorySortPreferences = emptyMap(),
+            directoryPinnedItems = emptyMap(),
             isDirectory = { false },
             listDirectory = { emptyList() }
         )

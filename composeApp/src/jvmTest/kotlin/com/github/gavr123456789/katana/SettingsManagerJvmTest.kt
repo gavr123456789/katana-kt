@@ -61,6 +61,23 @@ class SettingsManagerJvmTest {
     }
 
     @Test
+    fun pinnedItemsAreNormalizedOnSaveAndLoad() {
+        val manager = SettingsManager(FileSystemProvider())
+        val settings = AppSettings(
+            directoryPinnedItems = mapOf(
+                "  " to listOf("/work/a.txt"),
+                "/work" to emptyList(),
+                "/docs" to listOf("/docs/b.txt", "/docs/b.txt")
+            )
+        )
+
+        assertTrue(manager.save(settings))
+
+        val loaded = manager.load()
+        assertEquals(mapOf("/docs" to listOf("/docs/b.txt")), loaded.directoryPinnedItems)
+    }
+
+    @Test
     fun malformedSettingsAreNotOverwritten() {
         val settingsPath = tempHome.resolve(".katana/settings.json")
         Files.createDirectories(settingsPath.parent)

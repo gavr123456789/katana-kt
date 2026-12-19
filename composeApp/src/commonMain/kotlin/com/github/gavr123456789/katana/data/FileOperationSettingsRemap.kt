@@ -16,6 +16,10 @@ fun remapFileOperationSettings(
         directorySortPreferences = remapDirectorySortPreferences(
             settings.directorySortPreferences,
             mappings
+        ),
+        directoryPinnedItems = remapDirectoryPinnedItems(
+            settings.directoryPinnedItems,
+            mappings
         )
     )
 }

@@ -4,11 +4,7 @@ import androidx.compose.runtime.*
 
 @Composable
 fun App(
-    startupDirectory: String? = null,
-    onRequestDirectoryAccess: (((String) -> Unit) -> Unit)? = null
+    startupDirectory: String? = null
 ) {
-    ColumnFinder(
-        startupDirectory = startupDirectory,
-        onRequestDirectoryAccess = onRequestDirectoryAccess
-    )
+    ColumnFinder(startupDirectory = startupDirectory)
 }

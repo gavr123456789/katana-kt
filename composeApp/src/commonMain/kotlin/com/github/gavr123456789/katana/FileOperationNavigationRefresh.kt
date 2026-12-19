@@ -1,6 +1,7 @@
 package com.github.gavr123456789.katana
 
 import com.github.gavr123456789.katana.data.DirectorySortPreference
+import com.github.gavr123456789.katana.data.withPinnedItemsFirst
 import com.github.gavr123456789.katana.models.ColumnData
 import com.github.gavr123456789.katana.models.isStructuredTreeFile
 import com.github.gavr123456789.katana.models.structuredTreeLocation
@@ -31,6 +32,7 @@ fun rebuildAffectedNavigationTrees(
     state: FinderState,
     affectedDirectories: Set<String>,
     directorySortPreferences: Map<String, DirectorySortPreference>,
+    directoryPinnedItems: Map<String, List<String>>,
     isDirectory: (String) -> Boolean,
     listDirectory: (String) -> List<FileSystemItem>
 ): List<NavigationTreeState> {
@@ -63,10 +65,13 @@ fun rebuildAffectedNavigationTrees(
             is ColumnType.Directory -> {
                 if (!isDirectory(rootColumn.path)) return@mapNotNull null
 
-                val rootItems = sortItems(
-                    listDirectory(rootColumn.data.path),
-                    rootColumn.data.sortType,
-                    rootColumn.data.sortOrder
+                val rootItems = withPinnedItemsFirst(
+                    sortItems(
+                        listDirectory(rootColumn.data.path),
+                        rootColumn.data.sortType,
+                        rootColumn.data.sortOrder
+                    ),
+                    directoryPinnedItems[rootColumn.data.path].orEmpty()
                 )
                 val oldRootSelectedPath = rootColumn.data.items
                     .getOrNull(tree.selectedIndices.getOrElse(0) { -1 })
@@ -109,7 +114,10 @@ fun rebuildAffectedNavigationTrees(
                                 ColumnType.Directory(
                                     ColumnData(
                                         path = selectedItem.path,
-                                        items = sortItems(items, sortType, sortOrder),
+                                        items = withPinnedItemsFirst(
+                                            sortItems(items, sortType, sortOrder),
+                                            directoryPinnedItems[selectedItem.path].orEmpty()
+                                        ),
                                         sortType = sortType,
                                         sortOrder = sortOrder
                                     )
@@ -160,6 +168,7 @@ internal fun mapColumnAfterPathChanges(
     column: ColumnType,
     oldSelectedIndex: Int,
     mappings: Map<String, String>,
+    pinnedItems: Map<String, List<String>>,
     listDirectory: (String) -> List<FileSystemItem>
 ): Pair<ColumnType, Int>? {
     val mappedPath = remapFilePath(column.path, mappings)
@@ -168,10 +177,13 @@ internal fun mapColumnAfterPathChanges(
             if (!column.path.contains('\\') && mappedPath.isBlank()) {
                 return null
             }
-            val items = sortItems(
-                listDirectory(mappedPath),
-                column.data.sortType,
-                column.data.sortOrder
+            val items = withPinnedItemsFirst(
+                sortItems(
+                    listDirectory(mappedPath),
+                    column.data.sortType,
+                    column.data.sortOrder
+                ),
+                pinnedItems[mappedPath].orEmpty()
             )
             val oldSelectedPath = column.data.items
                 .getOrNull(oldSelectedIndex)

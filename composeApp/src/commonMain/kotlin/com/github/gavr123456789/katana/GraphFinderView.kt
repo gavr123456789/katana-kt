@@ -162,6 +162,7 @@ fun GraphFinderView(
     requestedFocusFirstItem: Boolean,
     focusedTreeId: Long?,
     collapsedGroupTitles: Map<String, Set<String>>,
+    directoryPinnedItems: Map<String, List<String>> = emptyMap(),
     camera: MutableState<GraphCameraState>,
     onCameraChange: (GraphCameraState) -> Unit,
     onOpenChild: (Long, String, FileSystemItem, Boolean) -> Unit,
@@ -457,6 +458,8 @@ fun GraphFinderView(
                                     onSortChange(layoutNode.treeId, layoutNode.nodeKey, sortType)
                                 },
                                 collapsedGroupTitles = collapsedGroupTitles[directoryNode.path].orEmpty(),
+                                pinnedItemPaths = directoryPinnedItems[directoryNode.path]
+                                    .orEmpty().toSet(),
                                 onCollapsedGroupTitlesChange = { titles ->
                                     onCollapsedGroupTitlesChange(directoryNode.path, titles)
                                 },

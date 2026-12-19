@@ -3,6 +3,7 @@ package com.github.gavr123456789.katana
 import androidx.compose.ui.input.key.Key
 import com.github.gavr123456789.katana.models.DirectoryGroupingLayout
 import com.github.gavr123456789.katana.models.FileSystemItem
+import com.github.gavr123456789.katana.models.pinnedDirectoryGroupTitle
 import com.github.gavr123456789.katana.models.SortType
 import com.github.gavr123456789.katana.models.directoryGroupingLayout
 import com.github.gavr123456789.katana.models.firstFocusableDirectoryItemIndex
@@ -50,6 +51,39 @@ class DirectoryGroupingTest {
         assertEquals(titles.toSet(), toggleAllCollapsedDirectoryGroups(titles, emptySet()))
         assertEquals(emptySet(), toggleAllCollapsedDirectoryGroups(titles, titles.toSet()))
         assertEquals(titles.toSet(), toggleAllCollapsedDirectoryGroups(titles, setOf("Images")))
+    }
+
+    @Test
+    fun pinnedItemsFormTheFirstGroupInGroupedSorts() {
+        val pinnedPaths = setOf(items[1].path, items[3].path)
+
+        val layout = directoryGroupingLayout(items, SortType.TYPE, emptySet(), pinnedPaths)
+
+        val pinnedGroup = layout.groups.first()
+        assertEquals(pinnedDirectoryGroupTitle, pinnedGroup.title)
+        assertEquals(listOf(1, 3), pinnedGroup.itemIndices)
+        val otherIndices = layout.groups.drop(1).flatMap { it.itemIndices }
+        assertTrue(otherIndices.none { it == 1 || it == 3 })
+        assertEquals(items.indices.toList().sorted(), layout.groups.flatMap { it.itemIndices }.sorted())
+    }
+
+    @Test
+    fun collapsingPinnedGroupHidesOnlyItsRows() {
+        val pinnedPaths = setOf(items[1].path, items[3].path)
+        val expanded = directoryGroupingLayout(items, SortType.TYPE, emptySet(), pinnedPaths)
+
+        val collapsed = directoryGroupingLayout(
+            items,
+            SortType.TYPE,
+            setOf(pinnedDirectoryGroupTitle),
+            pinnedPaths
+        )
+
+        assertEquals(expanded.groups, collapsed.groups)
+        assertEquals(
+            expanded.visibleItemIndices.filterNot { it == 1 || it == 3 },
+            collapsed.visibleItemIndices
+        )
     }
 
     @Test

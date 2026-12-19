@@ -52,6 +52,31 @@ class FileOperationServiceJvmTest {
     }
 
     @Test
+    fun executeReportsProgressForEveryCompletedStep() {
+        val sourceDirectory = Files.createDirectory(root.resolve("source"))
+        val destinationDirectory = Files.createDirectory(root.resolve("destination"))
+        val first = Files.writeString(sourceDirectory.resolve("first.txt"), "first")
+        val second = Files.writeString(sourceDirectory.resolve("second.txt"), "second")
+        val plan = service.plan(
+            FileOperation.COPY,
+            listOf(first.toString(), second.toString()),
+            destinationDirectory.toString()
+        )
+        val progress = mutableListOf<FileOperationProgress>()
+
+        val result = service.execute(plan) { progress += it }
+
+        assertEquals(2, result.successful)
+        assertEquals(
+            listOf(
+                FileOperationProgress(completed = 1, total = 2),
+                FileOperationProgress(completed = 2, total = 2)
+            ),
+            progress
+        )
+    }
+
+    @Test
     fun conflictsRequireExplicitPolicyAndNeverOverwriteByDefault() {
         val sourceDirectory = Files.createDirectory(root.resolve("source"))
         val destinationDirectory = Files.createDirectory(root.resolve("destination"))

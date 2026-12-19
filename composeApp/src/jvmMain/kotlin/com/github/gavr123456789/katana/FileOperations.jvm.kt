@@ -114,7 +114,13 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
         )
     }
 
-    actual fun execute(plan: FileOperationPlan): FileOperationResult {
+    actual fun execute(plan: FileOperationPlan): FileOperationResult =
+        execute(plan) {}
+
+    actual fun execute(
+        plan: FileOperationPlan,
+        onProgress: (FileOperationProgress) -> Unit
+    ): FileOperationResult {
         if (plan.validationErrors.isNotEmpty()) {
             return failedResult(plan.operation.name, plan.validationErrors)
         }
@@ -130,14 +136,18 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
         val mappings = linkedMapOf<String, String>()
         val affectedDirectories = linkedSetOf<String>()
 
-        plan.steps.forEach { step ->
+        val totalSteps = plan.steps.size
+        plan.steps.forEachIndexed { stepIndex, step ->
+            if (stepIndex > 0) {
+                onProgress(FileOperationProgress(stepIndex, totalSteps))
+            }
             val source = normalize(step.source)
             source.parent?.let { affectedDirectories += it.toString() }
             step.destination?.let(::normalize)?.parent?.let { affectedDirectories += it.toString() }
 
             if (step.conflict && plan.conflictPolicy == ConflictPolicy.SKIP) {
                 skipped++
-                return@forEach
+                return@forEachIndexed
             }
 
             if (step.skipReason != null) {
@@ -147,7 +157,7 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
                 } else {
                     skipped++
                 }
-                return@forEach
+                return@forEachIndexed
             }
 
             val outcome = when (plan.operation) {
@@ -175,6 +185,8 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
                 failures += FileOperationFailure(step.source, outcome.error)
             }
         }
+
+        onProgress(FileOperationProgress(totalSteps, totalSteps))
 
         return FileOperationResult(
             operation = plan.operation.name,

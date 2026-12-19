@@ -26,7 +26,9 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun OperationProgressStrip(
     label: String,
-    visible: Boolean
+    visible: Boolean,
+    progress: Float? = null,
+    queuedCount: Int = 0
 ) {
     AnimatedVisibility(
         visible = visible,
@@ -47,14 +49,24 @@ fun OperationProgressStrip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(4.dp)
-                    .clip(RectangleShape)
-            )
+            if (progress == null) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(4.dp)
+                        .clip(RectangleShape)
+                )
+            } else {
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(4.dp)
+                        .clip(RectangleShape)
+                )
+            }
             Text(
-                text = label,
+                text = if (queuedCount > 0) "$label · $queuedCount queued" else label,
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                 maxLines = 1

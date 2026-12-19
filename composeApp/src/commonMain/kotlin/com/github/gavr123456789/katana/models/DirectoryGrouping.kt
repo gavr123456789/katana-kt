@@ -18,6 +18,9 @@ data class DirectoryGroupingLayout(
     val headerLazyIndexByTitle: Map<String, Int>
 )
 
+// title of the implicit group that keeps pinned items above the sorted groups
+const val pinnedDirectoryGroupTitle = "Pinned"
+
 sealed interface DirectoryKeyboardTarget {
     data class GroupHeader(val title: String) : DirectoryKeyboardTarget
     data class Item(val itemIndex: Int) : DirectoryKeyboardTarget
@@ -31,7 +34,8 @@ sealed interface DirectoryKeyboardTarget {
 fun directoryGroupingLayout(
     items: List<FileSystemItem>,
     sortType: SortType,
-    collapsedGroupTitles: Set<String> = emptySet()
+    collapsedGroupTitles: Set<String> = emptySet(),
+    pinnedPaths: Set<String> = emptySet()
 ): DirectoryGroupingLayout {
     if (sortType != SortType.TYPE && sortType != SortType.DATE) {
         val visibleIndices = items.indices.toList()
@@ -45,7 +49,15 @@ fun directoryGroupingLayout(
     }
 
     val groupedIndices = linkedMapOf<String, MutableList<Int>>()
+    if (pinnedPaths.isNotEmpty()) {
+        val pinnedIndices = mutableListOf<Int>()
+        items.forEachIndexed { index, item ->
+            if (item.path in pinnedPaths) pinnedIndices += index
+        }
+        if (pinnedIndices.isNotEmpty()) groupedIndices[pinnedDirectoryGroupTitle] = pinnedIndices
+    }
     items.forEachIndexed { index, item ->
+        if (item.path in pinnedPaths) return@forEachIndexed
         val title = when (sortType) {
             SortType.TYPE -> getTypeGroup(item)
             SortType.DATE -> getDateGroup(item.lastModified)

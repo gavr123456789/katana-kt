@@ -107,7 +107,13 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
         )
     }
 
-    actual fun execute(plan: FileOperationPlan): FileOperationResult {
+    actual fun execute(plan: FileOperationPlan): FileOperationResult =
+        execute(plan) {}
+
+    actual fun execute(
+        plan: FileOperationPlan,
+        onProgress: (FileOperationProgress) -> Unit
+    ): FileOperationResult {
         if (plan.validationErrors.isNotEmpty()) return failed(plan.operation.name, plan.validationErrors)
         if (plan.conflicts.isNotEmpty() && plan.conflictPolicy == ConflictPolicy.ASK) {
             return failed(plan.operation.name, listOf("Name conflicts require a resolution policy"))
@@ -121,19 +127,23 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
         val mappings = linkedMapOf<String, String>()
         val affected = linkedSetOf<String>()
 
-        plan.steps.forEach { step ->
+        val totalSteps = plan.steps.size
+        plan.steps.forEachIndexed { stepIndex, step ->
+            if (stepIndex > 0) {
+                onProgress(FileOperationProgress(stepIndex, totalSteps))
+            }
             parentPath(step.source).takeIf(String::isNotEmpty)?.let(affected::add)
             step.destination?.let(::parentPath)?.takeIf(String::isNotEmpty)?.let(affected::add)
             if (step.conflict && plan.conflictPolicy == ConflictPolicy.SKIP) {
                 skipped++
-                return@forEach
+                return@forEachIndexed
             }
             if (step.skipReason != null) {
                 if (step.isFailure) {
                     failed++
                     failures += FileOperationFailure(step.source, step.skipReason)
                 } else skipped++
-                return@forEach
+                return@forEachIndexed
             }
 
             val outcome = when (plan.operation) {
@@ -155,6 +165,8 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
                 failures += FileOperationFailure(step.source, outcome.error)
             }
         }
+        onProgress(FileOperationProgress(totalSteps, totalSteps))
+
         return FileOperationResult(
             operation = plan.operation.name,
             successful = successful,

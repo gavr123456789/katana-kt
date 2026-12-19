@@ -20,15 +20,12 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.key.Key
@@ -65,8 +62,11 @@ import com.github.gavr123456789.katana.data.SavedColumnType
 import com.github.gavr123456789.katana.data.SessionState
 import com.github.gavr123456789.katana.data.SettingsManager
 import com.github.gavr123456789.katana.data.WorkspaceState
+import com.github.gavr123456789.katana.data.applyDirectoryPinnedItems
 import com.github.gavr123456789.katana.data.applyDirectorySortPreference
 import com.github.gavr123456789.katana.data.remapFileOperationSettings
+import com.github.gavr123456789.katana.data.toggleDirectoryPinnedItems
+import com.github.gavr123456789.katana.data.withPinnedItemsFirst
 import com.github.gavr123456789.katana.data.updateCollapsedDirectoryGroups
 import com.github.gavr123456789.katana.isNotesFolder
 import com.github.gavr123456789.katana.models.*
@@ -103,6 +103,16 @@ private enum class ScrollAxis {
     Horizontal,
     Vertical
 }
+
+private data class SelectionPanelCarryState(
+    val selectedFiles: Set<String>,
+    val selectionAnchor: SelectionAnchor?,
+    val isActionBarVisible: Boolean,
+    val showSelectedFilesDialog: Boolean,
+    val selectionPanelBasePath: String,
+    val selectionPanelPendingPaths: Set<String>,
+    val selectionPanelItemPaths: Set<String>
+)
 
 private data class WorkspaceSnapshot(
     val state: FinderState,
@@ -184,12 +194,16 @@ private data class ColumnFinderStartupData(
     val state: FinderState
 )
 
+private data class IoTaskRequest(
+    val label: String,
+    val task: suspend () -> Unit
+)
+
 private const val BOOK_PROGRESS_FLUSH_INTERVAL_MS = 3_000L
 
 @Composable
 fun ColumnFinder(
-    startupDirectory: String? = null,
-    onRequestDirectoryAccess: (((String) -> Unit) -> Unit)? = null
+    startupDirectory: String? = null
 ) {
     val fileSystemProvider = remember { FileSystemProvider() }
     val directoryListingCache = remember(fileSystemProvider) { DirectoryListingCache(fileSystemProvider) }
@@ -262,8 +276,6 @@ fun ColumnFinder(
     var state by remember { mutableStateOf(loadedStartupData.state) }
 
     var columnWidthOverrides by remember { mutableStateOf(restoredColumnWidthOverrides(startupActiveSession)) }
-    var renamingWorkspaceId by remember { mutableStateOf<String?>(null) }
-    var workspaceNameDraft by remember { mutableStateOf(TextFieldValue("")) }
     var resizingColumnIdentity by remember { mutableStateOf<NavigationColumnIdentity?>(null) }
     // one indicator per stable column keeps the resize strip useful for scrolling
     var directoryScrollProgress by remember { mutableStateOf(emptyMap<String, ColumnScrollIndicator>()) }
@@ -641,16 +653,17 @@ fun ColumnFinder(
 
     // label of the running long-running operation, null while idle
     var ioTaskLabel by remember { mutableStateOf<String?>(null) }
+    var ioTaskProgress by remember { mutableStateOf<Float?>(null) }
+    var ioTaskQueue by remember { mutableStateOf(emptyList<IoTaskRequest>()) }
 
-    fun launchIoTask(label: String, task: suspend () -> Unit): Boolean {
-        if (ioTaskLabel != null) {
-            showSnackbar("Operation already in progress")
-            return false
-        }
-        ioTaskLabel = label
+    fun startNextIoTask() {
+        val nextTask = ioTaskQueue.firstOrNull() ?: return
+        ioTaskQueue = ioTaskQueue.drop(1)
+        ioTaskLabel = nextTask.label
+        ioTaskProgress = null
         coroutineScope.launch {
             try {
-                task()
+                nextTask.task()
             } catch (t: Throwable) {
                 if (t is CancellationException) {
                     ensureActive()
@@ -660,7 +673,18 @@ fun ColumnFinder(
                 }
             } finally {
                 ioTaskLabel = null
+                ioTaskProgress = null
+                startNextIoTask()
             }
+        }
+    }
+
+    fun launchIoTask(label: String, task: suspend () -> Unit): Boolean {
+        ioTaskQueue = ioTaskQueue + IoTaskRequest(label, task)
+        if (ioTaskLabel == null) {
+            startNextIoTask()
+        } else {
+            showSnackbar("Operation queued")
         }
         return true
     }
@@ -832,6 +856,7 @@ fun ColumnFinder(
         val refreshedState = refreshNavigationTreeDirectories(
             state = state,
             changedPaths = paths,
+            pinnedItems = settings.directoryPinnedItems,
             listDirectory = directoryListingCache::listFiles
         )
         applyFinderState(refreshedState)
@@ -883,7 +908,7 @@ fun ColumnFinder(
     fun openDirectory(path: String, asNewTree: Boolean) {
         if (fileSystemProvider.isDirectory(path)) {
             directoryListingCache.invalidate(path)
-            val rootColumn = ColumnType.Directory(loadColumnWithSavedSort(path, directoryListingCache, settings.directorySortPreferences))
+            val rootColumn = ColumnType.Directory(loadColumnWithSavedSort(path, directoryListingCache, settings.directorySortPreferences, settings.directoryPinnedItems))
             val nextState = if (asNewTree) {
                 appendNavigationTreeRoot(state, rootColumn)
             } else {
@@ -1034,13 +1059,20 @@ fun ColumnFinder(
         initialValue = null,
         backgroundDirectoryPath,
         settings.directorySortPreferences,
+        settings.directoryPinnedItems,
         backgroundDirectoryVersion
     ) {
         value = backgroundDirectoryPath?.let { path ->
             withContext(Dispatchers.IO) {
-                applyDirectorySortPreference(
-                    ColumnData(path, fileSystemProvider.listFiles(path).filter { isAudioFile(it) || isVideoFile(it) }),
-                    settings.directorySortPreferences[path]
+                applyDirectoryPinnedItems(
+                    applyDirectorySortPreference(
+                        ColumnData(
+                            path,
+                            fileSystemProvider.listFiles(path).filter { isAudioFile(it) || isVideoFile(it) }
+                        ),
+                        settings.directorySortPreferences[path]
+                    ),
+                    settings.directoryPinnedItems[path].orEmpty()
                 )
             }
         }
@@ -1091,6 +1123,7 @@ fun ColumnFinder(
                     column = oldColumn,
                     oldSelectedIndex = oldSelectedIndex,
                     mappings = mappings,
+                    pinnedItems = settings.directoryPinnedItems,
                     listDirectory = directoryListingCache::listFiles
                 )
             }
@@ -1181,6 +1214,7 @@ fun ColumnFinder(
                 state = state,
                 affectedDirectories = affectedDirectories,
                 directorySortPreferences = settings.directorySortPreferences,
+                directoryPinnedItems = settings.directoryPinnedItems,
                 isDirectory = fileSystemProvider::isDirectory,
                 listDirectory = directoryListingCache::listFiles
             )
@@ -1206,9 +1240,17 @@ fun ColumnFinder(
     }
 
     suspend fun executeTransfer(plan: FileOperationPlan, policy: ConflictPolicy): FileOperationResult {
+        val totalSteps = plan.steps.size
+        ioTaskProgress = if (totalSteps > 0) 0f else null
         val result = withContext(Dispatchers.IO) {
-            fileOperationService.execute(plan.copy(conflictPolicy = policy))
+            fileOperationService.execute(
+                plan = plan.copy(conflictPolicy = policy),
+                onProgress = { progress ->
+                    if (totalSteps > 0) ioTaskProgress = progress.fraction
+                }
+            )
         }
+        if (totalSteps > 0) ioTaskProgress = 1f
         reportOperationResult(result)
         syncStateAfterChange(result)
         if (showSelectedFilesDialog && result.successful > 0 && plan.operation == FileOperation.MOVE) {
@@ -1357,10 +1399,15 @@ fun ColumnFinder(
         if (existingIndex == null || !isFolder) directoryListingCache.invalidate(directoryPath)
         var nextState = when {
             existingIndex == null -> {
-                val data = loadColumnWithSavedSort(directoryPath, directoryListingCache, settings.directorySortPreferences)
+                val data = loadColumnWithSavedSort(directoryPath, directoryListingCache, settings.directorySortPreferences, settings.directoryPinnedItems)
                 replaceLastNavigationTreeRoot(state, ColumnType.Directory(data))
             }
-            !isFolder -> refreshNavigationTreeDirectories(state, setOf(directoryPath), directoryListingCache::listFiles)
+            !isFolder -> refreshNavigationTreeDirectories(
+                    state,
+                    setOf(directoryPath),
+                    settings.directoryPinnedItems,
+                    directoryListingCache::listFiles
+                )
             else -> state
         }
         val index = existingIndex ?: nextState.columns.lastIndex
@@ -1382,7 +1429,7 @@ fun ColumnFinder(
                 itemPath = file.path,
                 fromKeyboard = false,
                 loadDirectory = {
-                    loadColumnWithSavedSort(it, directoryListingCache, settings.directorySortPreferences)
+                    loadColumnWithSavedSort(it, directoryListingCache, settings.directorySortPreferences, settings.directoryPinnedItems)
                 }
             ) ?: return
             nextState = transition.state
@@ -1439,13 +1486,18 @@ fun ColumnFinder(
         keyboardFolderPreviewSortBarVisible = false
     }
 
-    LaunchedEffect(keyboardFolderPreviewTarget, settings.directorySortPreferences) {
+    LaunchedEffect(
+        keyboardFolderPreviewTarget,
+        settings.directorySortPreferences,
+        settings.directoryPinnedItems
+    ) {
         val target = keyboardFolderPreviewTarget ?: return@LaunchedEffect
         val loaded = withContext(Dispatchers.Default) {
             loadColumnWithSavedSort(
                 target.folderPath,
                 directoryListingCache,
-                settings.directorySortPreferences
+                settings.directorySortPreferences,
+                settings.directoryPinnedItems
             )
         }
         keyboardFolderPreviewData = applyKeyboardFolderPreviewLoad(
@@ -1596,10 +1648,26 @@ fun ColumnFinder(
         }
     }
 
+    // pins or unpins every selected item inside its own directory
+    val toggleSelectedPinned: () -> Unit = {
+        val targetPaths = topLevelFilePaths(selectedFiles.toList())
+        if (targetPaths.isNotEmpty()) {
+            var nextPinnedItems = settings.directoryPinnedItems
+            targetPaths.groupBy(::getParentPath).forEach { (parentDirectory, paths) ->
+                nextPinnedItems = toggleDirectoryPinnedItems(nextPinnedItems, parentDirectory, paths)
+            }
+            if (nextPinnedItems != settings.directoryPinnedItems &&
+                persistSettings(settings.copy(directoryPinnedItems = nextPinnedItems))
+            ) {
+                requestFinderState(applyDirectoryPinsToState(state, nextPinnedItems))
+            }
+        }
+    }
+
     fun createWorkspaceState(path: String): FinderState {
         directoryListingCache.invalidate(path)
         val rootColumn = ColumnType.Directory(
-            loadColumnWithSavedSort(path, directoryListingCache, settings.directorySortPreferences)
+            loadColumnWithSavedSort(path, directoryListingCache, settings.directorySortPreferences, settings.directoryPinnedItems)
         )
         return FinderState(listOf(rootColumn), listOf(-1), state.terminalStates)
     }
@@ -1666,6 +1734,28 @@ fun ColumnFinder(
             savedDirectoryPath = targetSession?.activeDirectoryPath
         )
         initialDirectoryFocusRequested = false
+    }
+
+    fun captureSelectionPanelCarryState(): SelectionPanelCarryState {
+        return SelectionPanelCarryState(
+            selectedFiles = selectedFiles,
+            selectionAnchor = selectionAnchor,
+            isActionBarVisible = isActionBarVisible,
+            showSelectedFilesDialog = showSelectedFilesDialog,
+            selectionPanelBasePath = selectionPanelBasePath,
+            selectionPanelPendingPaths = selectionPanelPendingPaths,
+            selectionPanelItemPaths = selectionPanelItemPaths
+        )
+    }
+
+    fun applySelectionPanelCarryState(carried: SelectionPanelCarryState) {
+        selectedFiles = carried.selectedFiles
+        selectionAnchor = carried.selectionAnchor
+        isActionBarVisible = carried.isActionBarVisible
+        showSelectedFilesDialog = carried.showSelectedFilesDialog
+        selectionPanelBasePath = carried.selectionPanelBasePath
+        selectionPanelPendingPaths = carried.selectionPanelPendingPaths
+        selectionPanelItemPaths = carried.selectionPanelItemPaths
     }
 
     fun captureWorkspaceSnapshot(): WorkspaceSnapshot {
@@ -1783,11 +1873,13 @@ fun ColumnFinder(
 
     fun switchWorkspace(workspaceId: String) {
         if (workspaceId == activeWorkspaceId) return
+        val selectionCarry = captureSelectionPanelCarryState()
         workspaceSnapshots = workspaceSnapshots + (activeWorkspaceId to captureWorkspaceSnapshot())
         workspaceSessions = workspaceSessions + (activeWorkspaceId to latestSessionSnapshot.value)
         persistWorkspaces(activeWorkspaceId)
         activeWorkspaceId = workspaceId
         restoreWorkspace(workspaceId)
+        applySelectionPanelCarryState(selectionCarry)
     }
 
     fun addWorkspace() {
@@ -1836,21 +1928,6 @@ fun ColumnFinder(
         persistWorkspaces(activeWorkspaceId)
     }
 
-    fun requestWorkspaceRename(workspaceId: String) {
-        val workspace = workspaces.firstOrNull { it.id == workspaceId } ?: return
-        workspaceNameDraft = TextFieldValue(workspace.name)
-        renamingWorkspaceId = workspaceId
-    }
-
-    fun confirmWorkspaceRename() {
-        val workspaceId = renamingWorkspaceId ?: return
-        val name = workspaceNameDraft.text.trim().ifEmpty { "Workspace" }
-        workspaces = workspaces.map { workspace ->
-            if (workspace.id == workspaceId) workspace.copy(name = name) else workspace
-        }
-        renamingWorkspaceId = null
-    }
-
     val handleFileShortcut: (FileKeyboardCommand) -> Unit = { command ->
         when (command) {
             FileKeyboardCommand.COPY, FileKeyboardCommand.CUT -> {
@@ -1890,6 +1967,7 @@ fun ColumnFinder(
             FileKeyboardCommand.NEW_FOLDER -> { createDialogFolder = true; createItemName = "" }
             FileKeyboardCommand.DELETE -> requestDeleteSelected()
             FileKeyboardCommand.TOGGLE_FAVORITES -> toggleActiveFavorite()
+            FileKeyboardCommand.TOGGLE_PINNED -> toggleSelectedPinned()
             FileKeyboardCommand.ARCHIVE -> if (fileOperationService.supportsArchiveCreation) archiveSelectedFiles()
             FileKeyboardCommand.EXTRACT -> if (fileOperationService.supportsArchiveExtraction) extractSelectedArchives()
         }
@@ -1904,7 +1982,7 @@ fun ColumnFinder(
         }
         directoryListingCache.invalidate(path)
         val root = ColumnType.Directory(
-            loadColumnWithSavedSort(path, directoryListingCache, settings.directorySortPreferences)
+            loadColumnWithSavedSort(path, directoryListingCache, settings.directorySortPreferences, settings.directoryPinnedItems)
         )
         val withNewTree = appendNavigationTreeRoot(state, root)
         val treeId = withNewTree.navigationTrees.last().id
@@ -1928,7 +2006,7 @@ fun ColumnFinder(
         val source = session.source
         directoryListingCache.invalidate(source.directoryPath)
         val root = ColumnType.Directory(
-            loadColumnWithSavedSort(source.directoryPath, directoryListingCache, settings.directorySortPreferences)
+            loadColumnWithSavedSort(source.directoryPath, directoryListingCache, settings.directorySortPreferences, settings.directoryPinnedItems)
         )
         val withNewTree = appendNavigationTreeRoot(state, root)
         val treeId = withNewTree.navigationTrees.last().id
@@ -1939,7 +2017,7 @@ fun ColumnFinder(
             itemPath = source.path,
             fromKeyboard = false,
             loadDirectory = { path ->
-                loadColumnWithSavedSort(path, directoryListingCache, settings.directorySortPreferences)
+                loadColumnWithSavedSort(path, directoryListingCache, settings.directorySortPreferences, settings.directoryPinnedItems)
             }
         )
         val previewIdentity = transition?.openedColumnIdentity
@@ -2003,9 +2081,16 @@ fun ColumnFinder(
 
 
             // Action Bar
+            val topLevelSelectedPaths = topLevelFilePaths(selectedFiles.toList())
+            val allSelectedPinned = topLevelSelectedPaths.isNotEmpty() &&
+                topLevelSelectedPaths.all { path ->
+                    settings.directoryPinnedItems[getParentPath(path)]?.contains(path) == true
+                }
             ActionBar(
                 selectedCount = selectedFiles.size,
                 visible = isActionBarVisible,
+                allSelectedPinned = allSelectedPinned,
+                onTogglePinned = toggleSelectedPinned,
                 onShowSelectedFiles = {
                     if (showSelectedFilesDialog) {
                         closeSelectionPanel()
@@ -2048,7 +2133,9 @@ fun ColumnFinder(
             // loading strip that slides out from the action bar while a long operation runs
             OperationProgressStrip(
                 label = ioTaskLabel.orEmpty(),
-                visible = ioTaskLabel != null
+                visible = ioTaskLabel != null,
+                progress = ioTaskProgress,
+                queuedCount = ioTaskQueue.size
             )
 
             // Rename Dialog
@@ -2369,7 +2456,12 @@ fun ColumnFinder(
                         ))
                     },
                     onOpenWorkspace = { workspaceId -> switchWorkspace(workspaceId) },
-                    onRenameWorkspace = { workspaceId -> requestWorkspaceRename(workspaceId) },
+                    onRenameWorkspace = { workspaceId, name ->
+                        workspaces = workspaces.map { workspace ->
+                            if (workspace.id == workspaceId) workspace.copy(name = name) else workspace
+                        }
+                        persistWorkspaces(activeWorkspaceId)
+                    },
                     onAddWorkspace = { addWorkspace() },
                     onRemoveWorkspace = { workspaceId -> removeWorkspace(workspaceId) },
                     onReorderWorkspace = { workspaceId, targetIndex -> reorderWorkspace(workspaceId, targetIndex) },
@@ -2788,6 +2880,7 @@ fun ColumnFinder(
                             requestedFocusNode = graphRequestedFocusNode,
                             requestedFocusFirstItem = graphRequestedFocusFirstItem,
                             focusedTreeId = focusedTreeId,
+                            directoryPinnedItems = settings.directoryPinnedItems,
                             collapsedGroupTitles = state.navigationTrees
                                 .flatMap { tree -> tree.graph.nodes }
                                 .mapNotNull { node ->
@@ -2811,7 +2904,8 @@ fun ColumnFinder(
                                         loadColumnWithSavedSort(
                                             path,
                                             directoryListingCache,
-                                            settings.directorySortPreferences
+                                            settings.directorySortPreferences,
+                                            settings.directoryPinnedItems
                                         )
                                     }
                                 ) ?: return@GraphFinderView
@@ -2876,11 +2970,13 @@ fun ColumnFinder(
                                     treeId = treeId,
                                     nodeKey = nodeKey,
                                     sortType = sortType,
+                                    pinnedItems = settings.directoryPinnedItems,
                                     loadDirectory = { path ->
                                         loadColumnWithSavedSort(
                                             path,
                                             directoryListingCache,
-                                            settings.directorySortPreferences
+                                            settings.directorySortPreferences,
+                                            settings.directoryPinnedItems
                                         )
                                     }
                                 )?.let { transition ->
@@ -3468,7 +3564,8 @@ fun ColumnFinder(
                                                 loadColumnWithSavedSort(
                                                     path,
                                                     directoryListingCache,
-                                                    settings.directorySortPreferences
+                                                    settings.directorySortPreferences,
+                                                    settings.directoryPinnedItems
                                                 )
                                             }
                                             if (column.data.sortType == SortType.SIZE &&
@@ -3489,10 +3586,13 @@ fun ColumnFinder(
                                                 loadedData.copy(
                                                     sortType = inheritedPreference.sortType,
                                                     sortOrder = inheritedPreference.sortOrder,
-                                                    items = sortItems(
-                                                        loadedData.items,
-                                                        inheritedPreference.sortType,
-                                                        inheritedPreference.sortOrder
+                                                    items = withPinnedItemsFirst(
+                                                        sortItems(
+                                                            loadedData.items,
+                                                            inheritedPreference.sortType,
+                                                            inheritedPreference.sortOrder
+                                                        ),
+                                                        settings.directoryPinnedItems[path].orEmpty()
                                                     )
                                                 )
                                             } else {
@@ -3953,6 +4053,8 @@ fun ColumnFinder(
                                             },
                                             collapsedGroupTitles = settings.collapsedDirectoryGroups[column.data.path]
                                                 .orEmpty()[column.data.sortType.name].orEmpty().toSet(),
+                                            pinnedItemPaths = settings.directoryPinnedItems[column.data.path]
+                                                .orEmpty().toSet(),
                                             onCollapsedGroupTitlesChange = { titles ->
                                                 if (!isFolderPreviewLoading) {
                                                     val nextGroups = updateCollapsedDirectoryGroups(
@@ -3981,7 +4083,10 @@ fun ColumnFinder(
                                                     val sortedData = column.data.copy(
                                                         sortType = sortType,
                                                         sortOrder = sortOrder,
-                                                        items = sortItems(column.data.items, sortType, sortOrder)
+                                                        items = withPinnedItemsFirst(
+                                                            sortItems(column.data.items, sortType, sortOrder),
+                                                            settings.directoryPinnedItems[column.data.path].orEmpty()
+                                                        )
                                                     )
                                                     keyboardFolderPreviewTarget?.let { target ->
                                                         keyboardFolderPreviewData = KeyboardFolderPreviewContent(target, sortedData)
@@ -3997,6 +4102,7 @@ fun ColumnFinder(
                                                         state = state,
                                                         identity = identity,
                                                         sortType = sortType,
+                                                        pinnedItems = settings.directoryPinnedItems,
                                                         loadDirectory = loadDirectory
                                                     ) ?: return@DirectoryColumn
                                                     val baseSortPreferences = settings.directorySortPreferences +
@@ -4061,9 +4167,6 @@ fun ColumnFinder(
                                                         directoryScrollControllers + (key to controller)
                                                     }
                                                 }
-                                            },
-                                            onRequestDirectoryAccess = onRequestDirectoryAccess?.let { requestAccess ->
-                                                { requestAccess(openDirectoryRoot) }
                                             },
                                             isLoading = isFolderPreviewLoading
                                         )
@@ -4149,7 +4252,8 @@ fun ColumnFinder(
                                                     loadColumnWithSavedSort(
                                                         column.path,
                                                         directoryListingCache,
-                                                        settings.directorySortPreferences
+                                                        settings.directorySortPreferences,
+                                                        settings.directoryPinnedItems
                                                     )
                                                 )
                                                 val nextState = replaceNavigationTreeFromColumn(
@@ -4523,15 +4627,6 @@ fun ColumnFinder(
                             showSnackbar("Path copied to clipboard")
                         }
                     }
-                    if (onRequestDirectoryAccess != null) {
-                        PreviewHeaderIconButton(
-                            tooltip = "Choose folder from Files",
-                            icon = Icons.Filled.FolderOpen,
-                            contentDescription = "Choose folder from Files",
-                            dimensions = dimensions,
-                            onClick = { onRequestDirectoryAccess(openDirectoryRoot) }
-                        )
-                    }
                     PreviewHeaderIconButton(
                         tooltip = "Create file",
                         icon = Icons.AutoMirrored.Filled.NoteAdd,
@@ -4653,15 +4748,6 @@ fun ColumnFinder(
                 )
             }
 
-            renamingWorkspaceId?.let {
-                WorkspaceRenameDialog(
-                    currentName = workspaceNameDraft,
-                    onNameChange = { nextName -> workspaceNameDraft = nextName },
-                    onConfirm = { confirmWorkspaceRename() },
-                    onDismiss = { renamingWorkspaceId = null }
-                )
-            }
-
             SnackbarHost(
                 hostState = snackbarHostState,
                 modifier = Modifier.align(Alignment.BottomCenter)
@@ -4669,42 +4755,4 @@ fun ColumnFinder(
             )
         }
     }
-}
-@Composable
-private fun WorkspaceRenameDialog(
-    currentName: TextFieldValue,
-    onNameChange: (TextFieldValue) -> Unit,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val focusRequester = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        focusRequester.requestFocus()
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Rename workspace") },
-        text = {
-            TextField(
-                value = currentName,
-                onValueChange = onNameChange,
-                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
-                singleLine = true
-            )
-        },
-        confirmButton = {
-            Button(
-                onClick = onConfirm,
-                enabled = currentName.text.isNotBlank()
-            ) {
-                Text("OK")
-            }
-        },
-        dismissButton = {
-            Button(onClick = onDismiss) {
-                Text("Cancel")
-            }
-        }
-    )
 }

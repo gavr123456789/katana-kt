@@ -58,6 +58,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.github.gavr123456789.katana.FileSystemProvider
+import com.github.gavr123456789.katana.data.withPinnedItemsFirst
 import com.github.gavr123456789.katana.isMacOS
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -163,13 +164,13 @@ fun DirectoryColumn(
     onSortChange: (SortType) -> Unit,
     collapsedGroupTitles: Set<String>,
     onCollapsedGroupTitlesChange: (Set<String>) -> Unit,
+    pinnedItemPaths: Set<String> = emptySet(),
     onScrollHorizontally: (Float) -> Unit,
     onDragHorizontally: (Float) -> Unit = {},
     onDragReleased: (Float) -> Unit = {},
     horizontalScrollOffset: () -> Int = { 0 },
     onScrollProgressChange: (ColumnScrollIndicator?) -> Unit = {},
     onScrollControllerChange: (((Float) -> Unit)?) -> Unit = {},
-    onRequestDirectoryAccess: (() -> Unit)? = null,
     isLoading: Boolean = false,
     isHeaderVisible: Boolean = true,
     revealItemPath: String? = null,
@@ -212,10 +213,11 @@ fun DirectoryColumn(
         columnData.items,
         recursiveItemSizes,
         columnData.sortType,
-        columnData.sortOrder
+        columnData.sortOrder,
+        pinnedItemPaths
     ) {
         val entries = columnData.items.mapIndexed { index, item -> DirectoryDisplayItem(index, item) }
-        if (columnData.sortType != SortType.SIZE || columnData.sortOrder == SortOrder.NONE) {
+        val ordered = if (columnData.sortType != SortType.SIZE || columnData.sortOrder == SortOrder.NONE) {
             entries
         } else {
             val comparator = compareBy<DirectoryDisplayItem> {
@@ -228,6 +230,12 @@ fun DirectoryColumn(
             } else {
                 directories + files
             }
+        }
+        if (pinnedItemPaths.isEmpty()) {
+            ordered
+        } else {
+            ordered.filter { it.item.path in pinnedItemPaths } +
+                ordered.filterNot { it.item.path in pinnedItemPaths }
         }
     }
     val displayedEntries = remember(orderedEntries, filterQuery) {
@@ -245,8 +253,18 @@ fun DirectoryColumn(
     )
 
     val shouldGroup = columnData.sortType == SortType.DATE || columnData.sortType == SortType.TYPE
-    val groupingLayout = remember(displayedItems, columnData.sortType, collapsedGroupTitles) {
-        directoryGroupingLayout(displayedItems, columnData.sortType, collapsedGroupTitles)
+    val groupingLayout = remember(
+        displayedItems,
+        columnData.sortType,
+        collapsedGroupTitles,
+        pinnedItemPaths
+    ) {
+        directoryGroupingLayout(
+            displayedItems,
+            columnData.sortType,
+            collapsedGroupTitles,
+            pinnedItemPaths
+        )
     }
     val density = LocalDensity.current
     val itemHeightsPx = remember(columnData.path) { mutableStateMapOf<String, Int>() }
@@ -828,6 +846,7 @@ fun DirectoryColumn(
                             isSelected = isSelected,
                             isMultiSelected = isMultiSelected,
                             isPending = item.path in pendingItemPaths,
+                            isPinned = item.path in pinnedItemPaths,
                             isKeyboardFocused = hasKeyboardFocus && isKeyboardNavigationActive &&
                                 !isFilterInputFocused && focusedIndex == keyboardFocusedIndex,
                             dimensions = dimensions,
@@ -905,15 +924,10 @@ fun DirectoryColumn(
                                 )
                                 if (isMountedVolume) {
                                     Text(
-                                        "If the drive contains files, macOS may be blocking access. Check System Settings → Privacy & Security → Files & Folders → Removable Volumes, or choose the drive folder below.",
+                                        "If the drive contains files, macOS may be blocking access. Check System Settings → Privacy & Security → Files & Folders → Removable Volumes.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                }
-                                if (onRequestDirectoryAccess != null) {
-                                    OutlinedButton(onClick = onRequestDirectoryAccess) {
-                                        Text("Choose folder…")
-                                    }
                                 }
                             }
                         }

@@ -137,6 +137,7 @@ fun sortNavigationGraphNode(
     treeId: Long,
     nodeKey: String,
     sortType: SortType,
+    pinnedItems: Map<String, List<String>>,
     loadDirectory: (String) -> ColumnData
 ): SortDirectoryNavigationTransition? {
     val projected = projectNavigationTreeToNode(state, treeId, nodeKey) ?: return null
@@ -150,6 +151,7 @@ fun sortNavigationGraphNode(
         state = projected,
         identity = identity,
         sortType = sortType,
+        pinnedItems = pinnedItems,
         loadDirectory = loadDirectory
     )
 }
