@@ -644,6 +644,11 @@ fun ColumnFinder(
         coroutineScope.launch { snackbarHostState.showSnackbar(message) }
     }
 
+    // one pinned path set per directory keeps column remember keys stable
+    val pinnedPathsByDirectory = remember(settings.directoryPinnedItems) {
+        settings.directoryPinnedItems.mapValues { (_, pins) -> pins.toSet() }
+    }
+
     // runs one long operation at a time and queues the rest
     val ioTaskQueue = remember {
         IoTaskQueue(
@@ -4011,8 +4016,7 @@ fun ColumnFinder(
                                             },
                                             collapsedGroupTitles = settings.collapsedDirectoryGroups[column.data.path]
                                                 .orEmpty()[column.data.sortType.name].orEmpty().toSet(),
-                                            pinnedItemPaths = settings.directoryPinnedItems[column.data.path]
-                                                .orEmpty().toSet(),
+                                            pinnedItemPaths = pinnedPathsByDirectory[column.data.path].orEmpty(),
                                             onCollapsedGroupTitlesChange = { titles ->
                                                 if (!isFolderPreviewLoading) {
                                                     val nextGroups = updateCollapsedDirectoryGroups(

@@ -32,17 +32,16 @@ fun toggleDirectoryPinnedItems(
 ): DirectoryPinnedItems {
     val path = directoryPath.trim()
     val items = normalizeFavoritePaths(itemPaths)
-    if (path.isEmpty() || items.isEmpty()) return normalizeDirectoryPinnedItems(pinnedItems)
-
     val current = normalizeDirectoryPinnedItems(pinnedItems)
+    if (path.isEmpty() || items.isEmpty()) return current
+
     val existing = current[path].orEmpty()
     val nextPins = if (items.all { it in existing }) {
         existing.filterNot { it in items }
     } else {
         existing + items.filterNot { it in existing }
     }
-    val nextMap = if (nextPins.isEmpty()) current - path else current + (path to nextPins)
-    return normalizeDirectoryPinnedItems(nextMap)
+    return if (nextPins.isEmpty()) current - path else current + (path to nextPins)
 }
 
 // moves pin entries after file operations and drops items that left their directory
@@ -82,15 +81,22 @@ fun applyDirectoryPinnedItems(
     return columnData.copy(items = items)
 }
 
+// moves entries with pinned paths to the top and keeps the order of the rest
+fun <T> withPinnedEntriesFirst(
+    entries: List<T>,
+    pinnedPaths: Set<String>,
+    pathOf: (T) -> String
+): List<T> {
+    if (pinnedPaths.isEmpty()) return entries
+    if (entries.none { pathOf(it) in pinnedPaths }) return entries
+    return entries.filter { pathOf(it) in pinnedPaths } +
+        entries.filterNot { pathOf(it) in pinnedPaths }
+}
+
 fun withPinnedItemsFirst(
     items: List<FileSystemItem>,
     pinnedItems: List<String>
-): List<FileSystemItem> {
-    if (pinnedItems.isEmpty()) return items
-    val pinned = pinnedItems.toSet()
-    if (items.none { it.path in pinned }) return items
-    return items.filter { it.path in pinned } + items.filterNot { it.path in pinned }
-}
+): List<FileSystemItem> = withPinnedEntriesFirst(items, pinnedItems.toSet()) { it.path }
 
 // sorts items and keeps pinned ones on top
 fun sortDirectoryItems(

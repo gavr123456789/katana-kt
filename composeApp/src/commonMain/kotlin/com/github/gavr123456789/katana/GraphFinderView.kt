@@ -190,6 +190,9 @@ fun GraphFinderView(
     val rootGap = 48.dp
     val density = LocalDensity.current
     val graphWheelScrollScalePx = with(density) { 10.dp.toPx() }
+    val pinnedPathsByDirectory = remember(directoryPinnedItems) {
+        directoryPinnedItems.mapValues { (_, pins) -> pins.toSet() }
+    }
     val layoutInput = remember(state) { navigationGraphLayoutInput(state) }
     val layout = remember(
         layoutInput,
@@ -458,8 +461,7 @@ fun GraphFinderView(
                                     onSortChange(layoutNode.treeId, layoutNode.nodeKey, sortType)
                                 },
                                 collapsedGroupTitles = collapsedGroupTitles[directoryNode.path].orEmpty(),
-                                pinnedItemPaths = directoryPinnedItems[directoryNode.path]
-                                    .orEmpty().toSet(),
+                                pinnedItemPaths = pinnedPathsByDirectory[directoryNode.path].orEmpty(),
                                 onCollapsedGroupTitlesChange = { titles ->
                                     onCollapsedGroupTitlesChange(directoryNode.path, titles)
                                 },

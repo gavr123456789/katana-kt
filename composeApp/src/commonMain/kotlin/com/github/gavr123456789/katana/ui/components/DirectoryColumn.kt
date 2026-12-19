@@ -58,7 +58,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.github.gavr123456789.katana.FileSystemProvider
-import com.github.gavr123456789.katana.data.withPinnedItemsFirst
+import com.github.gavr123456789.katana.data.withPinnedEntriesFirst
 import com.github.gavr123456789.katana.isMacOS
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -231,12 +231,7 @@ fun DirectoryColumn(
                 directories + files
             }
         }
-        if (pinnedItemPaths.isEmpty()) {
-            ordered
-        } else {
-            ordered.filter { it.item.path in pinnedItemPaths } +
-                ordered.filterNot { it.item.path in pinnedItemPaths }
-        }
+        withPinnedEntriesFirst(ordered, pinnedItemPaths) { it.item.path }
     }
     val displayedEntries = remember(orderedEntries, filterQuery) {
         orderedEntries.filter { entry ->
