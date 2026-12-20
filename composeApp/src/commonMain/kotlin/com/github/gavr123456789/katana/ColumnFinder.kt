@@ -649,6 +649,16 @@ fun ColumnFinder(
         settings.directoryPinnedItems.mapValues { (_, pins) -> pins.toSet() }
     }
 
+    // loads a directory with its saved sort and pins
+    val loadSavedDirectory: (String) -> ColumnData = { path ->
+        loadColumnWithSavedSort(
+            path,
+            directoryListingCache,
+            settings.directorySortPreferences,
+            settings.directoryPinnedItems
+        )
+    }
+
     // runs one long operation at a time and queues the rest
     val ioTaskQueue = remember {
         IoTaskQueue(
@@ -877,7 +887,7 @@ fun ColumnFinder(
     fun openDirectory(path: String, asNewTree: Boolean) {
         if (fileSystemProvider.isDirectory(path)) {
             directoryListingCache.invalidate(path)
-            val rootColumn = ColumnType.Directory(loadColumnWithSavedSort(path, directoryListingCache, settings.directorySortPreferences, settings.directoryPinnedItems))
+            val rootColumn = ColumnType.Directory(loadSavedDirectory(path))
             val nextState = if (asNewTree) {
                 appendNavigationTreeRoot(state, rootColumn)
             } else {
@@ -1368,7 +1378,7 @@ fun ColumnFinder(
         if (existingIndex == null || !isFolder) directoryListingCache.invalidate(directoryPath)
         var nextState = when {
             existingIndex == null -> {
-                val data = loadColumnWithSavedSort(directoryPath, directoryListingCache, settings.directorySortPreferences, settings.directoryPinnedItems)
+                val data = loadSavedDirectory(directoryPath)
                 replaceLastNavigationTreeRoot(state, ColumnType.Directory(data))
             }
             !isFolder -> refreshNavigationTreeDirectories(
@@ -1397,9 +1407,7 @@ fun ColumnFinder(
                 sourceIdentity = identity,
                 itemPath = file.path,
                 fromKeyboard = false,
-                loadDirectory = {
-                    loadColumnWithSavedSort(it, directoryListingCache, settings.directorySortPreferences, settings.directoryPinnedItems)
-                }
+                loadDirectory = loadSavedDirectory
             ) ?: return
             nextState = transition.state
         }
@@ -1462,12 +1470,7 @@ fun ColumnFinder(
     ) {
         val target = keyboardFolderPreviewTarget ?: return@LaunchedEffect
         val loaded = withContext(Dispatchers.Default) {
-            loadColumnWithSavedSort(
-                target.folderPath,
-                directoryListingCache,
-                settings.directorySortPreferences,
-                settings.directoryPinnedItems
-            )
+            loadSavedDirectory(target.folderPath)
         }
         keyboardFolderPreviewData = applyKeyboardFolderPreviewLoad(
             previous = keyboardFolderPreviewData,
@@ -1636,7 +1639,7 @@ fun ColumnFinder(
     fun createWorkspaceState(path: String): FinderState {
         directoryListingCache.invalidate(path)
         val rootColumn = ColumnType.Directory(
-            loadColumnWithSavedSort(path, directoryListingCache, settings.directorySortPreferences, settings.directoryPinnedItems)
+            loadSavedDirectory(path)
         )
         return FinderState(listOf(rootColumn), listOf(-1), state.terminalStates)
     }
@@ -1951,7 +1954,7 @@ fun ColumnFinder(
         }
         directoryListingCache.invalidate(path)
         val root = ColumnType.Directory(
-            loadColumnWithSavedSort(path, directoryListingCache, settings.directorySortPreferences, settings.directoryPinnedItems)
+            loadSavedDirectory(path)
         )
         val withNewTree = appendNavigationTreeRoot(state, root)
         val treeId = withNewTree.navigationTrees.last().id
@@ -1975,7 +1978,7 @@ fun ColumnFinder(
         val source = session.source
         directoryListingCache.invalidate(source.directoryPath)
         val root = ColumnType.Directory(
-            loadColumnWithSavedSort(source.directoryPath, directoryListingCache, settings.directorySortPreferences, settings.directoryPinnedItems)
+            loadSavedDirectory(source.directoryPath)
         )
         val withNewTree = appendNavigationTreeRoot(state, root)
         val treeId = withNewTree.navigationTrees.last().id
@@ -1986,7 +1989,7 @@ fun ColumnFinder(
             itemPath = source.path,
             fromKeyboard = false,
             loadDirectory = { path ->
-                loadColumnWithSavedSort(path, directoryListingCache, settings.directorySortPreferences, settings.directoryPinnedItems)
+                loadSavedDirectory(path)
             }
         )
         val previewIdentity = transition?.openedColumnIdentity
@@ -2865,14 +2868,7 @@ fun ColumnFinder(
                                     sourceNodeKey = nodeKey,
                                     itemPath = item.path,
                                     fromKeyboard = fromKeyboard,
-                                    loadDirectory = { path ->
-                                        loadColumnWithSavedSort(
-                                            path,
-                                            directoryListingCache,
-                                            settings.directorySortPreferences,
-                                            settings.directoryPinnedItems
-                                        )
-                                    }
+                                    loadDirectory = loadSavedDirectory
                                 ) ?: return@GraphFinderView
                                 selectionAnchor = SelectionAnchor(
                                     transition.state.navigationTrees
@@ -2936,14 +2932,7 @@ fun ColumnFinder(
                                     nodeKey = nodeKey,
                                     sortType = sortType,
                                     pinnedItems = settings.directoryPinnedItems,
-                                    loadDirectory = { path ->
-                                        loadColumnWithSavedSort(
-                                            path,
-                                            directoryListingCache,
-                                            settings.directorySortPreferences,
-                                            settings.directoryPinnedItems
-                                        )
-                                    }
+                                    loadDirectory = loadSavedDirectory
                                 )?.let { transition ->
                                     val preference = DirectorySortPreference(transition.sortType, transition.sortOrder)
                                     val nextPreferences = settings.directorySortPreferences + (transition.path to preference)
@@ -3526,12 +3515,7 @@ fun ColumnFinder(
                                             ) {
                                                 previewData
                                             } else {
-                                                loadColumnWithSavedSort(
-                                                    path,
-                                                    directoryListingCache,
-                                                    settings.directorySortPreferences,
-                                                    settings.directoryPinnedItems
-                                                )
+                                                loadSavedDirectory(path)
                                             }
                                             if (column.data.sortType == SortType.SIZE &&
                                                 column.data.sortOrder != SortOrder.NONE
@@ -4213,12 +4197,7 @@ fun ColumnFinder(
                                             onShowFiles = {
                                                 val identity = stableColumnIdentity ?: return@NotesPreviewColumn
                                                 val replacement = ColumnType.Directory(
-                                                    loadColumnWithSavedSort(
-                                                        column.path,
-                                                        directoryListingCache,
-                                                        settings.directorySortPreferences,
-                                                        settings.directoryPinnedItems
-                                                    )
+                                                    loadSavedDirectory(column.path)
                                                 )
                                                 val nextState = replaceNavigationTreeFromColumn(
                                                     state = state,
