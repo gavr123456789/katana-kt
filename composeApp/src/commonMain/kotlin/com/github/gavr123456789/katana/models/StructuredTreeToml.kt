@@ -388,21 +388,11 @@ private object TomlSourceRanges {
         val blocks = mutableListOf<IntRange>()
         var depth = 0
         var start = -1
-        var quote: Char? = null
-        var escaped = false
+        val quotes = QuoteScanner()
         for (index in range) {
             val char = text.getOrNull(index) ?: break
-            if (quote != null) {
-                when {
-                    escaped -> escaped = false
-                    char == '\\' -> escaped = true
-                    char == quote -> quote = null
-                }
-                continue
-            }
+            if (quotes.consume(char)) continue
             when (char) {
-                '"' -> quote = '"'
-                '\'' -> quote = '\''
                 '{' -> {
                     if (depth == 0) start = index
                     depth++
@@ -437,21 +427,11 @@ private object TomlSourceRanges {
     ): IntRange? {
         var depth = 0
         var start = -1
-        var quote: Char? = null
-        var escaped = false
+        val quotes = QuoteScanner()
         for (index in range) {
             val char = text.getOrNull(index) ?: break
-            if (quote != null) {
-                when {
-                    escaped -> escaped = false
-                    char == '\\' -> escaped = true
-                    char == quote -> quote = null
-                }
-                continue
-            }
+            if (quotes.consume(char)) continue
             when (char) {
-                '"' -> quote = '"'
-                '\'' -> quote = '\''
                 open -> {
                     if (depth == 0) start = index
                     depth++
@@ -473,22 +453,12 @@ private object TomlSourceRanges {
         if (range.isEmpty()) return emptyList()
         val segments = mutableListOf<IntRange>()
         var depth = 0
-        var quote: Char? = null
-        var escaped = false
+        val quotes = QuoteScanner()
         var start = range.first
         for (index in range) {
             val char = text.getOrNull(index) ?: break
-            if (quote != null) {
-                when {
-                    escaped -> escaped = false
-                    char == '\\' -> escaped = true
-                    char == quote -> quote = null
-                }
-                continue
-            }
+            if (quotes.consume(char)) continue
             when (char) {
-                '"' -> quote = '"'
-                '\'' -> quote = '\''
                 '[', '{' -> depth++
                 ']', '}' -> depth--
                 delimiter -> if (depth == 0) {
@@ -507,6 +477,25 @@ private object TomlSourceRanges {
         while (start <= end && text[start].isWhitespace()) start++
         while (end >= start && text[end].isWhitespace()) end--
         return start..end
+    }
+
+    private class QuoteScanner {
+        var quote: Char? = null
+        var escaped = false
+
+        fun consume(char: Char): Boolean {
+            val activeQuote = quote
+            if (activeQuote == null) {
+                if (char == '"' || char == '\'') quote = char
+                return false
+            }
+            when {
+                escaped -> escaped = false
+                char == '\\' -> escaped = true
+                char == activeQuote -> quote = null
+            }
+            return true
+        }
     }
 
     private fun lineStartOffsets(text: String): List<Int> {

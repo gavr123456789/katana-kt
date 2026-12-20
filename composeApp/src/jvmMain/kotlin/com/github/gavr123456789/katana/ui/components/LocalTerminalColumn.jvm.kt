@@ -13,28 +13,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.DisposableEffect
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -43,13 +30,13 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.utf16CodePoint
@@ -63,13 +50,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.github.gavr123456789.katana.DesktopTerminalSessionHandle
+import com.github.gavr123456789.katana.TerminalSessionHandle
 import com.github.gavr123456789.katana.ui.UiDimensions
 import com.github.gavr123456789.katana.utils.getFileName
 import dev.befrvnk.composetty.GhosttyTerminal
-import dev.befrvnk.composetty.LocalPtyTerminalSessionFactory
-import dev.befrvnk.composetty.TerminalRgb
 import dev.befrvnk.composetty.TerminalCellPosition
 import dev.befrvnk.composetty.TerminalKey
+import dev.befrvnk.composetty.TerminalRgb
 import dev.befrvnk.composetty.TerminalKeyAction
 import dev.befrvnk.composetty.TerminalKeyEvent
 import dev.befrvnk.composetty.TerminalKeyModifier
@@ -77,20 +65,16 @@ import dev.befrvnk.composetty.TerminalSession
 import dev.befrvnk.composetty.TerminalSnapshot
 import dev.befrvnk.composetty.TerminalTheme
 import dev.befrvnk.composetty.TerminalTextStyle
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 
 @Composable
-actual fun LocalTerminalColumn(
-    path: String,
-    outputHistory: List<String>,
-    onStateChange: (List<String>) -> Unit,
+internal actual fun LocalTerminalColumn(
+    session: TerminalSessionHandle,
     onClose: () -> Unit,
     dimensions: UiDimensions,
     shape: Shape,
     modifier: Modifier
 ) {
+    val terminalSession = session as? DesktopTerminalSessionHandle
     val theme = remember {
         TerminalTheme(
             foreground = TerminalRgb(230, 230, 230),
@@ -113,34 +97,6 @@ actual fun LocalTerminalColumn(
     }
     val clipboardManager = LocalClipboardManager.current
     val focusRequester = remember { FocusRequester() }
-    var session by remember(path) { mutableStateOf<CapturingTerminalSession?>(null) }
-
-    val coroutineScope = rememberCoroutineScope()
-    DisposableEffect(path) {
-        val job = coroutineScope.launch(Dispatchers.IO) {
-            val delegate = runCatching { LocalPtyTerminalSessionFactory().create(path, theme) }.getOrNull()
-            delegate?.let {
-                val capturingSession = CapturingTerminalSession(it, outputHistory)
-                capturingSession.restoreOutput(outputHistory)
-                session = capturingSession
-            }
-        }
-        onDispose {
-            val activeSession = session
-            session = null
-            CoroutineScope(Dispatchers.IO).launch {
-                activeSession?.close()
-            }
-        }
-    }
-
-    val latestOnStateChange by rememberUpdatedState(onStateChange)
-    LaunchedEffect(session) {
-        session?.output?.collectLatest { output ->
-            delay(250)
-            latestOnStateChange(output)
-        }
-    }
 
     Surface(
         modifier = modifier.fillMaxSize(),
@@ -165,17 +121,14 @@ actual fun LocalTerminalColumn(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Terminal: ${getFileName(path)}",
+                        text = "Terminal: ${getFileName(session.path)}",
                         modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.titleSmall.copy(fontSize = dimensions.headerTextSize)
                     )
 
                     WithTooltip("Clear terminal") {
                         IconButton(
-                            onClick = {
-                                session?.clear()
-                                onStateChange(emptyList())
-                            },
+                            onClick = { terminalSession?.clear() },
                             modifier = Modifier.size(dimensions.headerButtonSize)
                         ) {
                             Icon(
@@ -203,48 +156,66 @@ actual fun LocalTerminalColumn(
 
             HorizontalDivider()
 
-            if (session == null) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator()
+            val activeSession = terminalSession?.renderingSession
+            when {
+                activeSession == null && session.error != null -> {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = session.error ?: "",
+                            modifier = Modifier.padding(dimensions.rowHorizontalPadding),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
-            } else {
-                val activeSession = session ?: return@Column
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .focusRequester(focusRequester)
-                        .focusable()
-                        .onPreviewKeyEvent { event -> handleTerminalKeyEvent(activeSession, event) }
-                        .pointerInput(Unit) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    if (event.type == PointerEventType.Press) {
-                                        focusRequester.requestFocus()
+                activeSession == null -> {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                }
+                else -> {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester)
+                            .focusable()
+                            .onPreviewKeyEvent { event -> handleTerminalKeyEvent(activeSession, event) }
+                            .pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        if (event.type == PointerEventType.Press) {
+                                            focusRequester.requestFocus()
+                                        }
                                     }
                                 }
                             }
-                        }
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .focusProperties { canFocus = false }
                     ) {
-                        GhosttyTerminal(
-                            session = activeSession,
-                            theme = theme,
-                            textStyle = textStyle,
+                        Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .dragSelectTerminalText(activeSession, cellSize, clipboardManager)
-                        )
+                                .focusProperties { canFocus = false }
+                        ) {
+                            GhosttyTerminal(
+                                session = activeSession,
+                                theme = theme,
+                                textStyle = textStyle,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .dragSelectTerminalText(activeSession, cellSize, clipboardManager)
+                            )
+                        }
                     }
                 }
             }
@@ -298,39 +269,6 @@ private fun Offset.toTerminalCell(
 }
 
 
-private class CapturingTerminalSession(
-    private val delegate: TerminalSession,
-    initialOutput: List<String>
-) : TerminalSession by delegate {
-    private val buffer = StringBuilder()
-    private val mutableOutput = MutableStateFlow(initialOutput)
-    val output: StateFlow<List<String>> = mutableOutput.asStateFlow()
-
-    override fun receive(bytes: ByteArray) {
-        delegate.receive(bytes)
-        buffer.append(bytes.decodeToString())
-        if (buffer.length > MaxTerminalHistoryCharacters) {
-            buffer.delete(0, buffer.length - MaxTerminalHistoryCharacters)
-        }
-        mutableOutput.value = buffer
-            .toString()
-            .split("\n")
-            .map { it.trimEnd('\r') }
-            .takeLast(MaxTerminalHistoryLines)
-    }
-
-    fun restoreOutput(history: List<String>) {
-        if (history.isEmpty()) return
-        delegate.receive(history.joinToString("\n").encodeToByteArray())
-    }
-
-    fun clear() {
-        delegate.receive(ClearTerminalSequence.encodeToByteArray())
-        buffer.clear()
-        mutableOutput.value = emptyList()
-    }
-}
-
 private fun handleTerminalKeyEvent(
     session: TerminalSession,
     event: KeyEvent
@@ -356,10 +294,14 @@ private fun KeyEvent.toTerminalKeyEvent(): TerminalKeyEvent? {
         KeyEventType.KeyUp -> TerminalKeyAction.Release
         else -> return null
     }
-    val text = utf16CodePoint
-        .takeIf { codepoint -> codepoint in 0x20..0x10ffff && codepoint !in 0xd800..0xdfff }
-        ?.let(String.Companion::fromCodepoint)
-        .orEmpty()
+    val text = if (key in NonTextTerminalKeys) {
+        ""
+    } else {
+        utf16CodePoint
+            .takeIf { codepoint -> codepoint in 0x20..0x10ffff && codepoint !in 0xd800..0xdfff }
+            ?.let(String.Companion::fromCodepoint)
+            .orEmpty()
+    }
 
     return TerminalKeyEvent(
         key = terminalKey,
@@ -509,14 +451,40 @@ private fun unshiftedCodepoint(key: Key): Int = when (key) {
     else -> 0
 }
 
-private const val MaxTerminalHistoryCharacters = 200_000
-private const val MaxTerminalHistoryLines = 2_000
-private const val ClearTerminalSequence = "\u001b[2J\u001b[H"
-
 private fun KeyEvent.textCharacter(): String? {
+    if (key in NonTextTerminalKeys) return null
     val codepoint = utf16CodePoint
     if (codepoint < 0x20 || codepoint == 0x7f) return null
     if (codepoint in 0xd800..0xdfff) return null
     if (codepoint > 0x10ffff) return null
     return String(Character.toChars(codepoint))
 }
+
+private val NonTextTerminalKeys = setOf(
+    Key.Backspace,
+    Key.Enter,
+    Key.Tab,
+    Key.Delete,
+    Key.MoveEnd,
+    Key.MoveHome,
+    Key.Insert,
+    Key.PageDown,
+    Key.PageUp,
+    Key.DirectionDown,
+    Key.DirectionLeft,
+    Key.DirectionRight,
+    Key.DirectionUp,
+    Key.Escape,
+    Key.F1,
+    Key.F2,
+    Key.F3,
+    Key.F4,
+    Key.F5,
+    Key.F6,
+    Key.F7,
+    Key.F8,
+    Key.F9,
+    Key.F10,
+    Key.F11,
+    Key.F12
+)

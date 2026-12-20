@@ -69,6 +69,20 @@ internal fun PreviewExpandButton(
     )
 }
 
+private fun Modifier.secondaryClickModifier(onSecondaryClick: (() -> Unit)?): Modifier =
+    if (onSecondaryClick == null) this
+    else pointerInput(onSecondaryClick) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent()
+                if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+                    event.changes.forEach { it.consume() }
+                    onSecondaryClick.invoke()
+                }
+            }
+        }
+    }
+
 @Composable
 internal fun PreviewHeaderIconButton(
     tooltip: String,
@@ -89,20 +103,7 @@ internal fun PreviewHeaderIconButton(
             modifier = Modifier
                 .size(buttonSize ?: dimensions.headerButtonSize)
                 .clip(CircleShape)
-                .then(
-                    if (onSecondaryClick == null) Modifier
-                    else Modifier.pointerInput(onSecondaryClick) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
-                                    event.changes.forEach { it.consume() }
-                                    onSecondaryClick.invoke()
-                                }
-                            }
-                        }
-                    }
-                )
+                .secondaryClickModifier(onSecondaryClick)
                 .clickable(enabled = enabled, onClick = onClick)
         ) {
             Icon(
@@ -134,20 +135,7 @@ internal fun PreviewHeaderTextButton(
                 .width(buttonWidth)
                 .height(dimensions.headerButtonSize)
                 .clip(CircleShape)
-                .then(
-                    if (onSecondaryClick == null) Modifier
-                    else Modifier.pointerInput(onSecondaryClick) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
-                                    event.changes.forEach { it.consume() }
-                                    onSecondaryClick.invoke()
-                                }
-                            }
-                        }
-                    }
-                )
+                .secondaryClickModifier(onSecondaryClick)
                 .clickable(onClick = onClick)
         ) {
             Text(
