@@ -112,6 +112,14 @@ private data class SelectionPanelState(
     val selectionPanelItemPaths: Set<String>
 )
 
+private data class KeyboardPreviewState(
+    val folderTarget: KeyboardFolderPreviewTarget?,
+    val fileTarget: KeyboardFilePreviewTarget?,
+    val folderData: KeyboardFolderPreviewContent?,
+    val folderSortBarVisible: Boolean,
+    val structuredTarget: KeyboardStructuredPreviewTarget?
+)
+
 private data class WorkspaceSnapshot(
     val state: FinderState,
     val columnWidthOverrides: Map<String, Float>,
@@ -132,11 +140,7 @@ private data class WorkspaceSnapshot(
     val focusedTreeId: Long?,
     val initialDirectoryFocusRequested: Boolean,
     val suppressedDirectorySelectionPath: String?,
-    val keyboardFolderPreviewTarget: KeyboardFolderPreviewTarget?,
-    val keyboardFilePreviewTarget: KeyboardFilePreviewTarget?,
-    val keyboardFolderPreviewData: KeyboardFolderPreviewContent?,
-    val keyboardFolderPreviewSortBarVisible: Boolean,
-    val keyboardStructuredPreviewTarget: KeyboardStructuredPreviewTarget?,
+    val keyboardPreview: KeyboardPreviewState,
     val requestedPreviewCloseScrollIdentity: NavigationColumnIdentity?,
     val treeColumnCenters: Map<Int, Float>,
     val activeTreeDrag: Pair<Int, Float>?,
@@ -1722,6 +1726,22 @@ fun ColumnFinder(
         selectionPanelItemPaths = panel.selectionPanelItemPaths
     }
 
+    fun captureKeyboardPreviewState(): KeyboardPreviewState = KeyboardPreviewState(
+        folderTarget = keyboardFolderPreviewTarget,
+        fileTarget = keyboardFilePreviewTarget,
+        folderData = keyboardFolderPreviewData,
+        folderSortBarVisible = keyboardFolderPreviewSortBarVisible,
+        structuredTarget = keyboardStructuredPreviewTarget
+    )
+
+    fun applyKeyboardPreviewState(preview: KeyboardPreviewState) {
+        keyboardFolderPreviewTarget = preview.folderTarget
+        keyboardFilePreviewTarget = preview.fileTarget
+        keyboardFolderPreviewData = preview.folderData
+        keyboardFolderPreviewSortBarVisible = preview.folderSortBarVisible
+        keyboardStructuredPreviewTarget = preview.structuredTarget
+    }
+
     fun captureWorkspaceSnapshot(): WorkspaceSnapshot {
         return WorkspaceSnapshot(
             state = state,
@@ -1743,11 +1763,7 @@ fun ColumnFinder(
             focusedTreeId = focusedTreeId,
             initialDirectoryFocusRequested = initialDirectoryFocusRequested,
             suppressedDirectorySelectionPath = suppressedDirectorySelectionPath,
-            keyboardFolderPreviewTarget = keyboardFolderPreviewTarget,
-            keyboardFilePreviewTarget = keyboardFilePreviewTarget,
-            keyboardFolderPreviewData = keyboardFolderPreviewData,
-            keyboardFolderPreviewSortBarVisible = keyboardFolderPreviewSortBarVisible,
-            keyboardStructuredPreviewTarget = keyboardStructuredPreviewTarget,
+            keyboardPreview = captureKeyboardPreviewState(),
             requestedPreviewCloseScrollIdentity = requestedPreviewCloseScrollIdentity,
             treeColumnCenters = treeColumnCenters,
             activeTreeDrag = activeTreeDrag,
@@ -1783,11 +1799,7 @@ fun ColumnFinder(
         focusedTreeId = snapshot.focusedTreeId
         initialDirectoryFocusRequested = snapshot.initialDirectoryFocusRequested
         suppressedDirectorySelectionPath = snapshot.suppressedDirectorySelectionPath
-        keyboardFolderPreviewTarget = snapshot.keyboardFolderPreviewTarget
-        keyboardFilePreviewTarget = snapshot.keyboardFilePreviewTarget
-        keyboardFolderPreviewData = snapshot.keyboardFolderPreviewData
-        keyboardFolderPreviewSortBarVisible = snapshot.keyboardFolderPreviewSortBarVisible
-        keyboardStructuredPreviewTarget = snapshot.keyboardStructuredPreviewTarget
+        applyKeyboardPreviewState(snapshot.keyboardPreview)
         requestedPreviewCloseScrollIdentity = snapshot.requestedPreviewCloseScrollIdentity
         treeColumnCenters = snapshot.treeColumnCenters
         activeTreeDrag = snapshot.activeTreeDrag
