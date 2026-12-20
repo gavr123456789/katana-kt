@@ -102,7 +102,7 @@ private enum class ScrollAxis {
     Vertical
 }
 
-private data class SelectionPanelCarryState(
+private data class SelectionPanelState(
     val selectedFiles: Set<String>,
     val selectionAnchor: SelectionAnchor?,
     val isActionBarVisible: Boolean,
@@ -115,13 +115,7 @@ private data class SelectionPanelCarryState(
 private data class WorkspaceSnapshot(
     val state: FinderState,
     val columnWidthOverrides: Map<String, Float>,
-    val selectedFiles: Set<String>,
-    val selectionAnchor: SelectionAnchor?,
-    val isActionBarVisible: Boolean,
-    val showSelectedFilesDialog: Boolean,
-    val selectionPanelBasePath: String,
-    val selectionPanelPendingPaths: Set<String>,
-    val selectionPanelItemPaths: Set<String>,
+    val selectionPanel: SelectionPanelState,
     val textEditorDrafts: Map<String, TextEditorDraft>,
     val audioPlaybackPositions: Map<String, Long>,
     val sortBarVisibleColumnIdentity: NavigationColumnIdentity?,
@@ -1708,39 +1702,31 @@ fun ColumnFinder(
         initialDirectoryFocusRequested = false
     }
 
-    fun captureSelectionPanelCarryState(): SelectionPanelCarryState {
-        return SelectionPanelCarryState(
-            selectedFiles = selectedFiles,
-            selectionAnchor = selectionAnchor,
-            isActionBarVisible = isActionBarVisible,
-            showSelectedFilesDialog = showSelectedFilesDialog,
-            selectionPanelBasePath = selectionPanelBasePath,
-            selectionPanelPendingPaths = selectionPanelPendingPaths,
-            selectionPanelItemPaths = selectionPanelItemPaths
-        )
-    }
+    fun captureSelectionPanelState(): SelectionPanelState = SelectionPanelState(
+        selectedFiles = selectedFiles,
+        selectionAnchor = selectionAnchor,
+        isActionBarVisible = isActionBarVisible,
+        showSelectedFilesDialog = showSelectedFilesDialog,
+        selectionPanelBasePath = selectionPanelBasePath,
+        selectionPanelPendingPaths = selectionPanelPendingPaths,
+        selectionPanelItemPaths = selectionPanelItemPaths
+    )
 
-    fun applySelectionPanelCarryState(carried: SelectionPanelCarryState) {
-        selectedFiles = carried.selectedFiles
-        selectionAnchor = carried.selectionAnchor
-        isActionBarVisible = carried.isActionBarVisible
-        showSelectedFilesDialog = carried.showSelectedFilesDialog
-        selectionPanelBasePath = carried.selectionPanelBasePath
-        selectionPanelPendingPaths = carried.selectionPanelPendingPaths
-        selectionPanelItemPaths = carried.selectionPanelItemPaths
+    fun applySelectionPanelState(panel: SelectionPanelState) {
+        selectedFiles = panel.selectedFiles
+        selectionAnchor = panel.selectionAnchor
+        isActionBarVisible = panel.isActionBarVisible
+        showSelectedFilesDialog = panel.showSelectedFilesDialog
+        selectionPanelBasePath = panel.selectionPanelBasePath
+        selectionPanelPendingPaths = panel.selectionPanelPendingPaths
+        selectionPanelItemPaths = panel.selectionPanelItemPaths
     }
 
     fun captureWorkspaceSnapshot(): WorkspaceSnapshot {
         return WorkspaceSnapshot(
             state = state,
             columnWidthOverrides = columnWidthOverrides,
-            selectedFiles = selectedFiles,
-            selectionAnchor = selectionAnchor,
-            isActionBarVisible = isActionBarVisible,
-            showSelectedFilesDialog = showSelectedFilesDialog,
-            selectionPanelBasePath = selectionPanelBasePath,
-            selectionPanelPendingPaths = selectionPanelPendingPaths,
-            selectionPanelItemPaths = selectionPanelItemPaths,
+            selectionPanel = captureSelectionPanelState(),
             textEditorDrafts = textEditorDrafts,
             audioPlaybackPositions = audioPlaybackPositions,
             sortBarVisibleColumnIdentity = sortBarVisibleColumnIdentity,
@@ -1780,13 +1766,7 @@ fun ColumnFinder(
     fun applyWorkspaceSnapshot(snapshot: WorkspaceSnapshot) {
         state = snapshot.state
         columnWidthOverrides = snapshot.columnWidthOverrides
-        selectedFiles = snapshot.selectedFiles
-        selectionAnchor = snapshot.selectionAnchor
-        isActionBarVisible = snapshot.isActionBarVisible
-        showSelectedFilesDialog = snapshot.showSelectedFilesDialog
-        selectionPanelBasePath = snapshot.selectionPanelBasePath
-        selectionPanelPendingPaths = snapshot.selectionPanelPendingPaths
-        selectionPanelItemPaths = snapshot.selectionPanelItemPaths
+        applySelectionPanelState(snapshot.selectionPanel)
         textEditorDrafts = snapshot.textEditorDrafts
         audioPlaybackPositions = snapshot.audioPlaybackPositions
         sortBarVisibleColumnIdentity = snapshot.sortBarVisibleColumnIdentity
@@ -1845,13 +1825,13 @@ fun ColumnFinder(
 
     fun switchWorkspace(workspaceId: String) {
         if (workspaceId == activeWorkspaceId) return
-        val selectionCarry = captureSelectionPanelCarryState()
+        val selectionCarry = captureSelectionPanelState()
         workspaceSnapshots = workspaceSnapshots + (activeWorkspaceId to captureWorkspaceSnapshot())
         workspaceSessions = workspaceSessions + (activeWorkspaceId to latestSessionSnapshot.value)
         persistWorkspaces(activeWorkspaceId)
         activeWorkspaceId = workspaceId
         restoreWorkspace(workspaceId)
-        applySelectionPanelCarryState(selectionCarry)
+        applySelectionPanelState(selectionCarry)
     }
 
     fun addWorkspace() {
