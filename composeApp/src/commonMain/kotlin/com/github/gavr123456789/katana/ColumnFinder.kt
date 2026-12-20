@@ -3612,32 +3612,49 @@ fun ColumnFinder(
                                         }.toMap()
 
                                         DirectoryColumn(
-                                            columnData = column.data,
-                                            fileSystemProvider = fileSystemProvider,
-                                            cachedRecursiveDirectorySizes = recursiveDirectorySizeCache,
-                                            onRecursiveDirectorySizesCalculated = { calculatedSizes ->
-                                                recursiveDirectorySizeCache = recursiveDirectorySizeCache + calculatedSizes
-                                            },
-                                            columnTitle = fileSystemProvider.displayNameWithHomeAlias(column.data.path),
-                                            selectedIndex = stableColumnLocation?.let { location ->
+                                            state = DirectoryColumnState(
+                                                columnData = column.data,
+                                                fileSystemProvider = fileSystemProvider,
+                                                cachedRecursiveDirectorySizes = recursiveDirectorySizeCache,
+                                                columnTitle = fileSystemProvider.displayNameWithHomeAlias(column.data.path),
+                                                selectedIndex = stableColumnLocation?.let { location ->
                                                 state.navigationTrees[location.treeIndex].selectedIndices
                                                     .getOrNull(location.columnIndex)
                                             } ?: -1,
-                                            selectedFiles = selectedFiles,
-                                            revealItemPath = pathReveal?.takeIf { it.first == stableColumnIdentity }?.second,
-                                            onRevealItemConsumed = { pathReveal = null },
-                                            isSelectionSuppressed = suppressedDirectorySelectionPath == column.data.path,
-                                            isSortBarVisible = if (isFolderPreview) {
+                                                selectedFiles = selectedFiles,
+                                                revealItemPath = pathReveal?.takeIf { it.first == stableColumnIdentity }?.second,
+                                                isSelectionSuppressed = suppressedDirectorySelectionPath == column.data.path,
+                                                isSortBarVisible = if (isFolderPreview) {
                                                 keyboardFolderPreviewSortBarVisible
                                             } else {
                                                 sortBarVisibleColumnIdentity == stableColumnIdentity
                                             },
-                                            isTargetSelected = !isFolderPreview &&
+                                                isTargetSelected = !isFolderPreview &&
                                                 selectedTargetColumnIdentity == stableColumnIdentity,
-                                            canCloseTree = startsTree && state.navigationTrees.size > 1,
-                                            isNotesPreviewAvailable = !isFolderPreview && isNotesFolder(column.data.items),
-                                            onShowNotesPreview = {
-                                                val identity = stableColumnIdentity ?: return@DirectoryColumn
+                                                canCloseTree = startsTree && state.navigationTrees.size > 1,
+                                                isNotesPreviewAvailable = !isFolderPreview && isNotesFolder(column.data.items),
+                                                dimensions = dimensions,
+                                                shape = columnShape,
+                                                shouldRequestKeyboardFocus = !isFolderPreview &&
+                                                requestedKeyboardFocusIdentity == stableColumnIdentity,
+                                                requestFirstItemKeyboardFocus = !isFolderPreview && requestedKeyboardFocusIdentity == stableColumnIdentity &&
+                                                    requestedKeyboardFocusFirstItem,
+                                                fileShortcutsEnabled = fileShortcutsEnabled && !isFolderPreviewLoading,
+                                                treeIndex = treeIndex,
+                                                isTreeRoot = startsTree,
+                                                collapsedGroupTitles = settings.collapsedDirectoryGroups[column.data.path]
+                                                .orEmpty()[column.data.sortType.name].orEmpty().toSet(),
+                                                pinnedItemPaths = pinnedPathsByDirectory[column.data.path].orEmpty(),
+                                                horizontalScrollOffset = { scrollState.value },
+                                                isLoading = isFolderPreviewLoading
+                                            ),
+                                            actions = object : DirectoryColumnActions {
+                                                override val onRecursiveDirectorySizesCalculated: (Map<String, Long>) -> Unit = onRecursiveDirectorySizesCalculated@{ calculatedSizes ->
+                                                recursiveDirectorySizeCache = recursiveDirectorySizeCache + calculatedSizes
+                                            }
+                                                override val onRevealItemConsumed: () -> Unit = onRevealItemConsumed@{ pathReveal = null }
+                                                override val onShowNotesPreview: () -> Unit = onShowNotesPreview@{
+                                                val identity = stableColumnIdentity ?: return@onShowNotesPreview
                                                 val replacement = ColumnType.NotesPreview(
                                                     column.path,
                                                     getFileName(column.path)
@@ -3647,7 +3664,7 @@ fun ColumnFinder(
                                                     identity = identity,
                                                     replacementColumns = listOf(replacement),
                                                     replacementSelectedIndices = listOf(-1)
-                                                ) ?: return@DirectoryColumn
+                                                ) ?: return@onShowNotesPreview
                                                 val replacementIndex = navigationColumnIndex(state, identity) ?: -1
                                                 val replacementIdentity = navigationColumnIdentityForColumn(
                                                     nextState,
@@ -3665,41 +3682,39 @@ fun ColumnFinder(
                                                     focusedTreeId = identity.treeId
                                                     requestedKeyboardFocusPreviewIdentity = replacementIdentity
                                                 }
-                                            },
-                                            dimensions = dimensions,
-                                            shape = columnShape,
-                                            onOpenNativeTerminal = {
+                                            }
+                                                override val onOpenNativeTerminal: () -> Unit = onOpenNativeTerminal@{
                                                 openNativeTerminal(column.data.path)
-                                            },
-                                            onItemDoubleClick = { fileItem ->
+                                            }
+                                                override val onItemDoubleClick: (FileSystemItem) -> Unit = onItemDoubleClick@{ fileItem ->
                                                 if (isMacApplication(fileItem) || !fileItem.isDirectory) {
                                                     openFileInDefaultApp(fileItem.path)
                                                 }
-                                            },
-                                            onOpenTerminal = {
+                                            }
+                                                override val onOpenTerminal: () -> Unit = onOpenTerminal@{
                                                 if (isFolderPreview) {
                                                     val (target, opened) = openFolderPreview()
-                                                        ?: return@DirectoryColumn
+                                                        ?: return@onOpenTerminal
                                                     val identity = opened.openedColumnIdentity
-                                                        ?: return@DirectoryColumn
+                                                        ?: return@onOpenTerminal
                                                     val terminal = openTerminalNavigationTransition(opened.state, identity)
-                                                        ?: return@DirectoryColumn
+                                                        ?: return@onOpenTerminal
                                                     requestFinderState(terminal.state) {
                                                         if (keyboardFolderPreviewTarget == target) {
                                                             keyboardFolderPreviewTarget = null
                                                         }
                                                     }
-                                                    return@DirectoryColumn
+                                                    return@onOpenTerminal
                                                 }
-                                                val identity = stableColumnIdentity ?: return@DirectoryColumn
+                                                val identity = stableColumnIdentity ?: return@onOpenTerminal
                                                 openTerminalNavigationTransition(state, identity)
                                                     ?.state
                                                     ?.let(::requestFinderState)
-                                            },
-                                            onCloseColumn = {
-                                                val identity = stableColumnIdentity ?: return@DirectoryColumn
+                                            }
+                                                override val onCloseColumn: () -> Unit = onCloseColumn@{
+                                                val identity = stableColumnIdentity ?: return@onCloseColumn
                                                 val nextState = closeColumnAndFollowingDependents(state, identity)?.state
-                                                    ?: return@DirectoryColumn
+                                                    ?: return@onCloseColumn
                                                 val removedTreeId = state.navigationTrees.getOrNull(treeIndex)?.id
                                                 val removingFocusedTree = startsTree && focusedTreeId == removedTreeId
                                                 val nextFocusedTreeId = when {
@@ -3726,19 +3741,14 @@ fun ColumnFinder(
                                                     focusedTreeId = nextFocusedTreeId
                                                     focusedDirectoryPath = nextFocusedDirectoryPath
                                                 }
-                                            },
-                                            shouldRequestKeyboardFocus = !isFolderPreview &&
-                                                requestedKeyboardFocusIdentity == stableColumnIdentity,
-                                            requestFirstItemKeyboardFocus =
-                                                !isFolderPreview && requestedKeyboardFocusIdentity == stableColumnIdentity &&
-                                                    requestedKeyboardFocusFirstItem,
-                                            onKeyboardFocusRequestConsumed = {
+                                            }
+                                                override val onKeyboardFocusRequestConsumed: () -> Unit = onKeyboardFocusRequestConsumed@{
                                                 if (!isFolderPreview && requestedKeyboardFocusIdentity == stableColumnIdentity) {
                                                     requestedKeyboardFocusIdentity = null
                                                     requestedKeyboardFocusFirstItem = false
                                                 }
-                                            },
-                                            onKeyboardFocusGained = {
+                                            }
+                                                override val onKeyboardFocusGained: () -> Unit = onKeyboardFocusGained@{
                                                 if (!isFolderPreview) {
                                                     focusedDirectoryPath = column.data.path
                                                     focusedTreeId = state.navigationTrees.getOrNull(treeIndex)?.id
@@ -3746,16 +3756,16 @@ fun ColumnFinder(
                                                         suppressedDirectorySelectionPath = null
                                                     }
                                                 }
-                                            },
-                                            onKeyboardFocusLeft = {
+                                            }
+                                                override val onKeyboardFocusLeft: () -> Unit = onKeyboardFocusLeft@{
                                                 if (!isFolderPreview && focusedDirectoryPath != column.data.path) {
                                                     suppressedDirectorySelectionPath = column.data.path
                                                 }
-                                            },
-                                            onKeyboardNavigateRight = { fileItem ->
-                                                val identity = stableColumnIdentity ?: return@DirectoryColumn false
+                                            }
+                                                override val onKeyboardNavigateRight: (FileSystemItem) -> Boolean = onKeyboardNavigateRight@{ fileItem ->
+                                                val identity = stableColumnIdentity ?: return@onKeyboardNavigateRight false
                                                 val location = navigationTreeColumnLocation(state, identity)
-                                                    ?: return@DirectoryColumn false
+                                                    ?: return@onKeyboardNavigateRight false
                                                 val preview = state.navigationTrees.getOrNull(location.treeIndex)
                                                     ?.columns
                                                     ?.getOrNull(location.columnIndex + 1)
@@ -3770,8 +3780,8 @@ fun ColumnFinder(
                                                 } else {
                                                     false
                                                 }
-                                            },
-                                            onKeyboardFocusedItemChanged = { item ->
+                                            }
+                                                override val onKeyboardFocusedItemChanged: (FileSystemItem?) -> Unit = onKeyboardFocusedItemChanged@{ item ->
                                                 if (!isFolderPreview) {
                                                     val sourceIdentity = navigationColumnIdentityForColumn(state, columnIndex)
                                                     // already open preview wins over transient keyboard preview
@@ -3804,41 +3814,38 @@ fun ColumnFinder(
                                                             }
                                                         }
                                                 }
-                                            },
-                                            fileShortcutsEnabled = fileShortcutsEnabled && !isFolderPreviewLoading,
-                                            onFileShortcut = handleFileShortcut,
-                                            onTreeShortcut = onTreeShortcut,
-                                            treeIndex = treeIndex,
-                                            isTreeRoot = startsTree,
-                                            onTreeColumnCenter = { treeIndex, centerX ->
+                                            }
+                                                override val onFileShortcut: (FileKeyboardCommand) -> Unit = handleFileShortcut
+                                                override val onTreeShortcut: (Int) -> Boolean = onTreeShortcut
+                                                override val onTreeColumnCenter: (Int, Float) -> Unit = onTreeColumnCenter@{ treeIndex, centerX ->
                                                 if (treeColumnCenters[treeIndex] != centerX) {
                                                     treeColumnCenters = treeColumnCenters + (treeIndex to centerX)
                                                 }
-                                            },
-                                            onTreeDragChanged = if (isFolderPreview) {
+                                            }
+                                                override val onTreeDragChanged: (Int, Float, Boolean) -> Unit = if (isFolderPreview) {
                                                 { _, _, _ -> }
                                             } else {
                                                 onTreeDragChanged
-                                            },
-                                            onItemClick = { _, fileItem, fromKeyboard ->
-                                                if (isFolderPreviewLoading) return@DirectoryColumn
+                                            }
+                                                override val onItemClick: (Int, FileSystemItem, Boolean) -> Unit = onItemClick@{ _, fileItem, fromKeyboard ->
+                                                if (isFolderPreviewLoading) return@onItemClick
                                                 val identity = if (isFolderPreview) {
                                                     keyboardFolderPreviewTarget?.sourceColumnIdentity
                                                 } else {
                                                     stableColumnIdentity
-                                                } ?: return@DirectoryColumn
+                                                } ?: return@onItemClick
                                                 val transition = if (isFolderPreview) {
                                                     val previewTarget = keyboardFolderPreviewTarget
-                                                        ?: return@DirectoryColumn
+                                                        ?: return@onItemClick
                                                     val openedPreviewFolder = openNavigationItemTransition(
                                                         state = state,
                                                         sourceIdentity = identity,
                                                         itemPath = previewTarget.folderPath,
                                                         fromKeyboard = false,
                                                         loadDirectory = loadDirectory
-                                                    ) ?: return@DirectoryColumn
+                                                    ) ?: return@onItemClick
                                                     val previewIdentity = openedPreviewFolder.openedColumnIdentity
-                                                        ?: return@DirectoryColumn
+                                                        ?: return@onItemClick
                                                     openNavigationItemTransition(
                                                         state = openedPreviewFolder.state,
                                                         sourceIdentity = previewIdentity,
@@ -3854,7 +3861,7 @@ fun ColumnFinder(
                                                         fromKeyboard = fromKeyboard,
                                                         loadDirectory = loadDirectory
                                                     )
-                                                } ?: return@DirectoryColumn
+                                                } ?: return@onItemClick
 
                                                 selectionAnchor = SelectionAnchor(
                                                     transition.sourceDirectoryPath,
@@ -3894,17 +3901,17 @@ fun ColumnFinder(
                                                         }
                                                     }
                                                 }
-                                            },
-                                            onItemSelectionClick = { fileItem, additive, rangeSelect ->
+                                            }
+                                                override val onItemSelectionClick: (FileSystemItem, Boolean, Boolean) -> Unit = onItemSelectionClick@{ fileItem, additive, rangeSelect ->
                                                 applyItemSelection(fileItem, additive, rangeSelect)
-                                            },
-                                            onItemMiddleClick = { fileItem ->
+                                            }
+                                                override val onItemMiddleClick: (FileSystemItem) -> Unit = onItemMiddleClick@{ fileItem ->
                                                 if (fileItem.isDirectory) openDirectory(fileItem.path, true)
-                                            },
-                                            onItemRightClick = { fileItem ->
+                                            }
+                                                override val onItemRightClick: (FileSystemItem) -> Unit = onItemRightClick@{ fileItem ->
                                                 applyItemSelection(fileItem, additive = true, rangeSelect = false)
-                                            },
-                                            onActivateDirectory = {
+                                            }
+                                                override val onActivateDirectory: () -> Unit = onActivateDirectory@{
                                                 stableColumnIdentity?.let { identity ->
                                                     selectedTargetColumnIdentity = null
                                                     focusedDirectoryPath = column.data.path
@@ -3913,24 +3920,24 @@ fun ColumnFinder(
                                                     imageToolBarVisibleColumnIdentity = null
                                                     textEditorToolBarVisibleColumnIdentity = null
                                                 }
-                                            },
-                                            onSelectAllItems = { paths ->
+                                            }
+                                                override val onSelectAllItems: (List<String>) -> Unit = onSelectAllItems@{ paths ->
                                                 if (!isFolderPreviewLoading) {
                                                     selectedFiles = selectAllPaths(paths)
                                                     isActionBarVisible = selectedFiles.isNotEmpty()
                                                 }
-                                            },
-                                            onClearSelection = {
+                                            }
+                                                override val onClearSelection: () -> Unit = onClearSelection@{
                                                 selectedFiles = emptySet()
                                                 selectionAnchor = null
                                                 isActionBarVisible = false
-                                            },
-                                            onHeaderClick = {
+                                            }
+                                                override val onHeaderClick: () -> Unit = onHeaderClick@{
                                                 if (isFolderPreview) {
                                                     val (target, opened) = openFolderPreview()
-                                                        ?: return@DirectoryColumn
+                                                        ?: return@onHeaderClick
                                                     val identity = opened.openedColumnIdentity
-                                                        ?: return@DirectoryColumn
+                                                        ?: return@onHeaderClick
                                                     requestFinderState(opened.state) {
                                                         if (keyboardFolderPreviewTarget == target) {
                                                             selectedTargetColumnIdentity = identity
@@ -3944,8 +3951,8 @@ fun ColumnFinder(
                                                         stableColumnIdentity
                                                     }
                                                 }
-                                            },
-                                            onHeaderRightClick = {
+                                            }
+                                                override val onHeaderRightClick: () -> Unit = onHeaderRightClick@{
                                                 if (isFolderPreview) {
                                                     keyboardFolderPreviewSortBarVisible = !keyboardFolderPreviewSortBarVisible
                                                 } else {
@@ -3955,21 +3962,21 @@ fun ColumnFinder(
                                                         sortBarVisibleColumnIdentity = identity.takeIf { showSortBar }
                                                     }
                                                 }
-                                            },
-                                            onCopyColumn = { placement ->
+                                            }
+                                                override val onCopyColumn: (NavigationTreeDuplicatePlacement) -> Unit = onCopyColumn@{ placement ->
                                                 if (isFolderPreview) {
                                                     val (target, opened) = openFolderPreview()
-                                                        ?: return@DirectoryColumn
+                                                        ?: return@onCopyColumn
                                                     val identity = opened.openedColumnIdentity
-                                                        ?: return@DirectoryColumn
+                                                        ?: return@onCopyColumn
                                                     val location = navigationTreeColumnLocation(opened.state, identity)
-                                                        ?: return@DirectoryColumn
+                                                        ?: return@onCopyColumn
                                                     val sourceTree = opened.state.navigationTrees[location.treeIndex]
                                                     val duplicate = duplicateNavigationTreeFromColumn(
                                                         opened.state,
                                                         identity,
                                                         placement
-                                                    ) ?: return@DirectoryColumn
+                                                    ) ?: return@onCopyColumn
                                                     val copiedWidths = copiedColumnWidths(
                                                         sourceTree,
                                                         location.columnIndex,
@@ -3983,14 +3990,14 @@ fun ColumnFinder(
                                                             keyboardFolderPreviewTarget = null
                                                         }
                                                     }
-                                                    return@DirectoryColumn
+                                                    return@onCopyColumn
                                                 }
                                                 stableColumnIdentity?.let { identity ->
                                                     val location = navigationTreeColumnLocation(state, identity)
-                                                        ?: return@DirectoryColumn
+                                                        ?: return@onCopyColumn
                                                     val sourceTree = state.navigationTrees[location.treeIndex]
                                                     val duplicate = duplicateNavigationTreeFromColumn(state, identity, placement)
-                                                        ?: return@DirectoryColumn
+                                                        ?: return@onCopyColumn
                                                     val copiedWidths = copiedColumnWidths(
                                                         sourceTree,
                                                         location.columnIndex,
@@ -4001,11 +4008,8 @@ fun ColumnFinder(
                                                     }
                                                     requestFinderState(duplicate.state)
                                                 }
-                                            },
-                                            collapsedGroupTitles = settings.collapsedDirectoryGroups[column.data.path]
-                                                .orEmpty()[column.data.sortType.name].orEmpty().toSet(),
-                                            pinnedItemPaths = pinnedPathsByDirectory[column.data.path].orEmpty(),
-                                            onCollapsedGroupTitlesChange = { titles ->
+                                            }
+                                                override val onCollapsedGroupTitlesChange: (Set<String>) -> Unit = onCollapsedGroupTitlesChange@{ titles ->
                                                 if (!isFolderPreviewLoading) {
                                                     val nextGroups = updateCollapsedDirectoryGroups(
                                                         settings.collapsedDirectoryGroups,
@@ -4017,9 +4021,9 @@ fun ColumnFinder(
                                                         persistSettings(settings.copy(collapsedDirectoryGroups = nextGroups))
                                                     }
                                                 }
-                                            },
-                                            onSortChange = { sortType ->
-                                                if (isFolderPreviewLoading) return@DirectoryColumn
+                                            }
+                                                override val onSortChange: (SortType) -> Unit = onSortChange@{ sortType ->
+                                                if (isFolderPreviewLoading) return@onSortChange
                                                 if (isFolderPreview) {
                                                     val sortOrder = if (column.data.sortType == sortType) {
                                                         when (column.data.sortOrder) {
@@ -4049,14 +4053,14 @@ fun ColumnFinder(
                                                         persistSettings(settings.copy(directorySortPreferences = nextSortPreferences))
                                                     }
                                                 } else {
-                                                    val identity = stableColumnIdentity ?: return@DirectoryColumn
+                                                    val identity = stableColumnIdentity ?: return@onSortChange
                                                     val transition = sortDirectoryNavigationTransition(
                                                         state = state,
                                                         identity = identity,
                                                         sortType = sortType,
                                                         pinnedItems = settings.directoryPinnedItems,
                                                         loadDirectory = loadDirectory
-                                                    ) ?: return@DirectoryColumn
+                                                    ) ?: return@onSortChange
                                                     val baseSortPreferences = settings.directorySortPreferences +
                                                         (transition.path to DirectorySortPreference(transition.sortType, transition.sortOrder))
                                                     val selectedChildDirectory = navigationColumnIndex(transition.state, identity)
@@ -4076,17 +4080,17 @@ fun ColumnFinder(
                                                     }
                                                     requestFinderState(transition.state)
                                                 }
-                                            },
-                                            onScrollHorizontally = { scrollDelta ->
+                                            }
+                                                override val onScrollHorizontally: (Float) -> Unit = onScrollHorizontally@{ scrollDelta ->
                                                 coroutineScope.launch {
                                                     val newPosition = (scrollState.value - scrollDelta * 50f).coerceIn(0f, scrollState.maxValue.toFloat())
                                                     scrollState.animateScrollTo(newPosition.toInt())
                                                 }
-                                            },
-                                            onDragHorizontally = { deltaX ->
+                                            }
+                                                override val onDragHorizontally: (Float) -> Unit = onDragHorizontally@{ deltaX ->
                                                 scrollState.dispatchRawDelta(-deltaX)
-                                            },
-                                            onDragReleased = { pointerVelocity ->
+                                            }
+                                                override val onDragReleased: (Float) -> Unit = onDragReleased@{ pointerVelocity ->
                                                 val velocity = (-pointerVelocity).coerceIn(-12000f, 12000f)
                                                 if (kotlin.math.abs(velocity) > 500f) {
                                                     coroutineScope.launch {
@@ -4100,9 +4104,8 @@ fun ColumnFinder(
                                                         }
                                                     }
                                                 }
-                                            },
-                                            horizontalScrollOffset = { scrollState.value },
-                                            onScrollProgressChange = { progress ->
+                                            }
+                                                override val onScrollProgressChange: (ColumnScrollIndicator?) -> Unit = onScrollProgressChange@{ progress ->
                                                 scrollIndicatorKey.let { key ->
                                                     directoryScrollProgress = if (progress == null) {
                                                         directoryScrollProgress - key
@@ -4110,8 +4113,8 @@ fun ColumnFinder(
                                                         directoryScrollProgress + (key to progress)
                                                     }
                                                 }
-                                            },
-                                            onScrollControllerChange = { controller ->
+                                            }
+                                                override val onScrollControllerChange: (((Float) -> Unit)?) -> Unit = onScrollControllerChange@{ controller ->
                                                 scrollIndicatorKey.let { key ->
                                                     directoryScrollControllers = if (controller == null) {
                                                         directoryScrollControllers - key
@@ -4119,8 +4122,8 @@ fun ColumnFinder(
                                                         directoryScrollControllers + (key to controller)
                                                     }
                                                 }
-                                            },
-                                            isLoading = isFolderPreviewLoading
+                                            }
+                                            }
                                         )
                                     }
                                     is ColumnType.ImagePreview -> {

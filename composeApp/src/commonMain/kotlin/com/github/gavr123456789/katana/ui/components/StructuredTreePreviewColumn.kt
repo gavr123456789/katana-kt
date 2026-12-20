@@ -27,6 +27,9 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.TextFieldValue
 import com.github.gavr123456789.katana.models.ColumnData
+import com.github.gavr123456789.katana.models.FileKeyboardCommand
+import com.github.gavr123456789.katana.models.NavigationTreeDuplicatePlacement
+import com.github.gavr123456789.katana.models.SortType
 import com.github.gavr123456789.katana.models.FileSystemItem
 import com.github.gavr123456789.katana.models.StructuredTreeFormats
 import com.github.gavr123456789.katana.models.StructuredTreeItem
@@ -151,58 +154,62 @@ fun StructuredTreePreviewColumn(
                 )
                 columnData == null -> CenterProgress()
                 else -> DirectoryColumn(
-                    columnData = columnData!!,
-                    fileSystemProvider = null,
-                    cachedRecursiveDirectorySizes = emptyMap(),
-                    onRecursiveDirectorySizesCalculated = {},
-                    columnTitle = fileName,
-                    selectedIndex = -1,
-                    selectedFiles = emptySet(),
-                    isSelectionSuppressed = true,
-                    isSortBarVisible = false,
-                    isTargetSelected = isTargetSelected,
-                    dimensions = dimensions,
-                    shape = shape,
-                    shouldRequestKeyboardFocus = shouldRequestKeyboardFocus,
-                    requestFirstItemKeyboardFocus = false,
-                    onKeyboardFocusRequestConsumed = onKeyboardFocusRequestConsumed,
-                    onKeyboardFocusGained = {},
-                    onKeyboardFocusLeft = {},
-                    onKeyboardFocusedItemChanged = onKeyboardFocusedItemChanged,
-                    fileShortcutsEnabled = false,
-                    onFileShortcut = {},
-                    onTreeShortcut = { false },
-                    onItemClick = { _, item, fromKeyboard ->
+                    state = DirectoryColumnState(
+                        columnData = columnData!!,
+                        fileSystemProvider = null,
+                        cachedRecursiveDirectorySizes = emptyMap(),
+                        columnTitle = fileName,
+                        selectedIndex = -1,
+                        selectedFiles = emptySet(),
+                        isSelectionSuppressed = true,
+                        isSortBarVisible = false,
+                        isTargetSelected = isTargetSelected,
+                        dimensions = dimensions,
+                        shape = shape,
+                        shouldRequestKeyboardFocus = shouldRequestKeyboardFocus,
+                        requestFirstItemKeyboardFocus = false,
+                        fileShortcutsEnabled = false,
+                        treeIndex = treeIndex,
+                        isTreeRoot = false,
+                        canCloseTree = true,
+                        collapsedGroupTitles = emptySet(),
+                        isLoading = false,
+                        isHeaderVisible = false
+                    ),
+                    actions = object : DirectoryColumnActions {
+                        override val onRecursiveDirectorySizesCalculated: (Map<String, Long>) -> Unit = onRecursiveDirectorySizesCalculated@{}
+                        override val onKeyboardFocusRequestConsumed: () -> Unit = onKeyboardFocusRequestConsumed
+                        override val onKeyboardFocusGained: () -> Unit = onKeyboardFocusGained@{}
+                        override val onKeyboardFocusLeft: () -> Unit = onKeyboardFocusLeft@{}
+                        override val onKeyboardFocusedItemChanged: (FileSystemItem?) -> Unit = onKeyboardFocusedItemChanged
+                        override val onFileShortcut: (FileKeyboardCommand) -> Unit = onFileShortcut@{}
+                        override val onTreeShortcut: (Int) -> Boolean = onTreeShortcut@{ false }
+                        override val onItemClick: (Int, FileSystemItem, Boolean) -> Unit = onItemClick@{ _, item, fromKeyboard ->
                         val copyText = (item as? StructuredTreeItem)?.copyText
                         if (copyText != null) {
                             clipboard.setText(AnnotatedString(copyText))
                         } else {
                             onOpenStructuredItem(item, fromKeyboard)
                         }
-                    },
-                    onItemSelectionClick = { _, _, _ -> },
-                    onItemRightClick = {},
-                    onItemDoubleClick = {},
-                    onActivateDirectory = {},
-                    onSelectAllItems = {},
-                    onClearSelection = {},
-                    onHeaderClick = onHeaderClick,
-                    onHeaderRightClick = onHeaderRightClick,
-                    treeIndex = treeIndex,
-                    isTreeRoot = false,
-                    onTreeColumnCenter = { _, _ -> },
-                    onTreeDragChanged = onTreeDragChanged,
-                    onCopyColumn = {},
-                    onOpenTerminal = {},
-                    onOpenNativeTerminal = {},
-                    onCloseColumn = onCloseRequest,
-                    canCloseTree = true,
-                    onSortChange = {},
-                    collapsedGroupTitles = emptySet(),
-                    onCollapsedGroupTitlesChange = {},
-                    onScrollHorizontally = {},
-                    isLoading = false,
-                    isHeaderVisible = false
+                    }
+                        override val onItemSelectionClick: (FileSystemItem, Boolean, Boolean) -> Unit = onItemSelectionClick@{ _, _, _ -> }
+                        override val onItemRightClick: (FileSystemItem) -> Unit = onItemRightClick@{}
+                        override val onItemDoubleClick: (FileSystemItem) -> Unit = onItemDoubleClick@{}
+                        override val onActivateDirectory: () -> Unit = onActivateDirectory@{}
+                        override val onSelectAllItems: (List<String>) -> Unit = onSelectAllItems@{}
+                        override val onClearSelection: () -> Unit = onClearSelection@{}
+                        override val onHeaderClick: () -> Unit = onHeaderClick
+                        override val onHeaderRightClick: () -> Unit = onHeaderRightClick
+                        override val onTreeColumnCenter: (Int, Float) -> Unit = onTreeColumnCenter@{ _, _ -> }
+                        override val onTreeDragChanged: (Int, Float, Boolean) -> Unit = onTreeDragChanged
+                        override val onCopyColumn: (NavigationTreeDuplicatePlacement) -> Unit = onCopyColumn@{}
+                        override val onOpenTerminal: () -> Unit = onOpenTerminal@{}
+                        override val onOpenNativeTerminal: () -> Unit = onOpenNativeTerminal@{}
+                        override val onCloseColumn: () -> Unit = onCloseRequest
+                        override val onSortChange: (SortType) -> Unit = onSortChange@{}
+                        override val onCollapsedGroupTitlesChange: (Set<String>) -> Unit = onCollapsedGroupTitlesChange@{}
+                        override val onScrollHorizontally: (Float) -> Unit = onScrollHorizontally@{}
+                    }
                 )
             }
         }

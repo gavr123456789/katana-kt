@@ -114,75 +114,150 @@ private fun printableCharacter(event: KeyEvent): String? {
     }
 }
 
+data class DirectoryColumnState(
+    val columnData: ColumnData,
+    val fileSystemProvider: FileSystemProvider?,
+    val cachedRecursiveDirectorySizes: Map<String, Long>,
+    val columnTitle: String,
+    val columnSubtitle: String? = null,
+    val selectedIndex: Int,
+    val selectedFiles: Set<String>,
+    val pendingItemPaths: Set<String> = emptySet(),
+    val isSelectionSuppressed: Boolean,
+    val isSortBarVisible: Boolean,
+    val isTargetSelected: Boolean,
+    val dimensions: UiDimensions,
+    val shape: Shape,
+    val isNotesPreviewAvailable: Boolean = false,
+    val shouldRequestKeyboardFocus: Boolean,
+    val requestFirstItemKeyboardFocus: Boolean,
+    val fileShortcutsEnabled: Boolean,
+    val treeIndex: Int,
+    val isTreeRoot: Boolean,
+    val canCloseTree: Boolean,
+    val collapsedGroupTitles: Set<String>,
+    val pinnedItemPaths: Set<String> = emptySet(),
+    val horizontalScrollOffset: () -> Int = { 0 },
+    val isLoading: Boolean = false,
+    val isHeaderVisible: Boolean = true,
+    val revealItemPath: String? = null,
+    val graphChildPaths: Set<String> = emptySet(),
+    val graphChildColors: Map<String, Color> = emptyMap(),
+    val rowAnchorScopeKey: String? = null,
+    val isTreeDragEnabled: Boolean = true
+)
+
+interface DirectoryColumnActions {
+    val onRecursiveDirectorySizesCalculated: (Map<String, Long>) -> Unit
+    val onShowNotesPreview: () -> Unit get() = {}
+    val onKeyboardFocusRequestConsumed: () -> Unit
+    val onKeyboardFocusGained: () -> Unit
+    val onKeyboardFocusLeft: () -> Unit
+    val onKeyboardFocusedItemChanged: (FileSystemItem?) -> Unit
+    val onKeyboardNavigateRight: (FileSystemItem) -> Boolean get() = { false }
+    val onFileShortcut: (FileKeyboardCommand) -> Unit
+    val onTreeShortcut: (Int) -> Boolean
+    val onItemClick: (Int, FileSystemItem, Boolean) -> Unit
+    val onItemSelectionClick: (FileSystemItem, Boolean, Boolean) -> Unit
+    val onItemRightClick: (FileSystemItem) -> Unit
+    val onItemMiddleClick: (FileSystemItem) -> Unit get() = {}
+    val onItemDoubleClick: (FileSystemItem) -> Unit
+    val onActivateDirectory: () -> Unit
+    val onSelectAllItems: (List<String>) -> Unit
+    val onClearSelection: () -> Unit
+    val onHeaderClick: () -> Unit
+    val onHeaderRightClick: () -> Unit
+    val onTreeColumnCenter: (Int, Float) -> Unit
+    val onTreeDragChanged: (Int, Float, Boolean) -> Unit
+    val onCopyColumn: (NavigationTreeDuplicatePlacement) -> Unit
+    val onOpenTerminal: () -> Unit
+    val onOpenNativeTerminal: () -> Unit
+    val onCloseColumn: () -> Unit
+    val onSortChange: (SortType) -> Unit
+    val onCollapsedGroupTitlesChange: (Set<String>) -> Unit
+    val onScrollHorizontally: (Float) -> Unit
+    val onDragHorizontally: (Float) -> Unit get() = {}
+    val onDragReleased: (Float) -> Unit get() = {}
+    val onScrollProgressChange: (ColumnScrollIndicator?) -> Unit get() = {}
+    val onScrollControllerChange: (((Float) -> Unit)?) -> Unit get() = {}
+    val onRevealItemConsumed: () -> Unit get() = {}
+    val onOpenGraphChild: ((FileSystemItem) -> Unit)? get() = null
+    val onGraphRowAnchorChange: ((String, String, Offset) -> Unit)? get() = null
+    val onColumnHoverChange: ((Boolean) -> Unit)? get() = null
+}
+
 @Composable
 fun DirectoryColumn(
-    columnData: ColumnData,
-    fileSystemProvider: FileSystemProvider?,
-    cachedRecursiveDirectorySizes: Map<String, Long>,
-    onRecursiveDirectorySizesCalculated: (Map<String, Long>) -> Unit,
-    columnTitle: String = getFileName(columnData.path),
-    columnSubtitle: String? = null,
-    selectedIndex: Int,
-    selectedFiles: Set<String>,
-    pendingItemPaths: Set<String> = emptySet(),
-    isSelectionSuppressed: Boolean,
-    isSortBarVisible: Boolean,
-    isTargetSelected: Boolean,
-    dimensions: UiDimensions,
-    shape: Shape,
-    isNotesPreviewAvailable: Boolean = false,
-    onShowNotesPreview: () -> Unit = {},
-    shouldRequestKeyboardFocus: Boolean,
-    requestFirstItemKeyboardFocus: Boolean,
-    onKeyboardFocusRequestConsumed: () -> Unit,
-    onKeyboardFocusGained: () -> Unit,
-    onKeyboardFocusLeft: () -> Unit,
-    onKeyboardFocusedItemChanged: (FileSystemItem?) -> Unit,
-    onKeyboardNavigateRight: (FileSystemItem) -> Boolean = { false },
-    fileShortcutsEnabled: Boolean,
-    onFileShortcut: (FileKeyboardCommand) -> Unit,
-    onTreeShortcut: (Int) -> Boolean,
-    onItemClick: (Int, FileSystemItem, Boolean) -> Unit,
-    onItemSelectionClick: (FileSystemItem, Boolean, Boolean) -> Unit,
-    onItemRightClick: (FileSystemItem) -> Unit,
-    onItemMiddleClick: (FileSystemItem) -> Unit = {},
-    onItemDoubleClick: (FileSystemItem) -> Unit,
-    onActivateDirectory: () -> Unit,
-    onSelectAllItems: (List<String>) -> Unit,
-    onClearSelection: () -> Unit,
-    onHeaderClick: () -> Unit,
-    onHeaderRightClick: () -> Unit,
-    treeIndex: Int,
-    isTreeRoot: Boolean,
-    onTreeColumnCenter: (Int, Float) -> Unit,
-    onTreeDragChanged: (Int, Float, Boolean) -> Unit,
-    onCopyColumn: (NavigationTreeDuplicatePlacement) -> Unit,
-    onOpenTerminal: () -> Unit,
-    onOpenNativeTerminal: () -> Unit,
-    onCloseColumn: () -> Unit,
-    canCloseTree: Boolean,
-    onSortChange: (SortType) -> Unit,
-    collapsedGroupTitles: Set<String>,
-    onCollapsedGroupTitlesChange: (Set<String>) -> Unit,
-    pinnedItemPaths: Set<String> = emptySet(),
-    onScrollHorizontally: (Float) -> Unit,
-    onDragHorizontally: (Float) -> Unit = {},
-    onDragReleased: (Float) -> Unit = {},
-    horizontalScrollOffset: () -> Int = { 0 },
-    onScrollProgressChange: (ColumnScrollIndicator?) -> Unit = {},
-    onScrollControllerChange: (((Float) -> Unit)?) -> Unit = {},
-    isLoading: Boolean = false,
-    isHeaderVisible: Boolean = true,
-    revealItemPath: String? = null,
-    onRevealItemConsumed: () -> Unit = {},
-    graphChildPaths: Set<String> = emptySet(),
-    graphChildColors: Map<String, Color> = emptyMap(),
-    onOpenGraphChild: ((FileSystemItem) -> Unit)? = null,
-    rowAnchorScopeKey: String? = null,
-    onGraphRowAnchorChange: ((String, String, Offset) -> Unit)? = null,
-    isTreeDragEnabled: Boolean = true,
-    onColumnHoverChange: ((Boolean) -> Unit)? = null
+    state: DirectoryColumnState,
+    actions: DirectoryColumnActions
 ) {
+    val cachedRecursiveDirectorySizes = state.cachedRecursiveDirectorySizes
+    val canCloseTree = state.canCloseTree
+    val collapsedGroupTitles = state.collapsedGroupTitles
+    val columnData = state.columnData
+    val columnSubtitle = state.columnSubtitle
+    val columnTitle = state.columnTitle
+    val dimensions = state.dimensions
+    val fileShortcutsEnabled = state.fileShortcutsEnabled
+    val fileSystemProvider = state.fileSystemProvider
+    val graphChildColors = state.graphChildColors
+    val graphChildPaths = state.graphChildPaths
+    val horizontalScrollOffset = state.horizontalScrollOffset
+    val isHeaderVisible = state.isHeaderVisible
+    val isLoading = state.isLoading
+    val isNotesPreviewAvailable = state.isNotesPreviewAvailable
+    val isSelectionSuppressed = state.isSelectionSuppressed
+    val isSortBarVisible = state.isSortBarVisible
+    val isTargetSelected = state.isTargetSelected
+    val isTreeDragEnabled = state.isTreeDragEnabled
+    val isTreeRoot = state.isTreeRoot
+    val onActivateDirectory = actions.onActivateDirectory
+    val onClearSelection = actions.onClearSelection
+    val onCloseColumn = actions.onCloseColumn
+    val onCollapsedGroupTitlesChange = actions.onCollapsedGroupTitlesChange
+    val onColumnHoverChange = actions.onColumnHoverChange
+    val onCopyColumn = actions.onCopyColumn
+    val onDragHorizontally = actions.onDragHorizontally
+    val onDragReleased = actions.onDragReleased
+    val onFileShortcut = actions.onFileShortcut
+    val onGraphRowAnchorChange = actions.onGraphRowAnchorChange
+    val onHeaderClick = actions.onHeaderClick
+    val onHeaderRightClick = actions.onHeaderRightClick
+    val onItemClick = actions.onItemClick
+    val onItemDoubleClick = actions.onItemDoubleClick
+    val onItemMiddleClick = actions.onItemMiddleClick
+    val onItemRightClick = actions.onItemRightClick
+    val onItemSelectionClick = actions.onItemSelectionClick
+    val onKeyboardFocusGained = actions.onKeyboardFocusGained
+    val onKeyboardFocusLeft = actions.onKeyboardFocusLeft
+    val onKeyboardFocusRequestConsumed = actions.onKeyboardFocusRequestConsumed
+    val onKeyboardFocusedItemChanged = actions.onKeyboardFocusedItemChanged
+    val onKeyboardNavigateRight = actions.onKeyboardNavigateRight
+    val onOpenGraphChild = actions.onOpenGraphChild
+    val onOpenNativeTerminal = actions.onOpenNativeTerminal
+    val onOpenTerminal = actions.onOpenTerminal
+    val onRecursiveDirectorySizesCalculated = actions.onRecursiveDirectorySizesCalculated
+    val onRevealItemConsumed = actions.onRevealItemConsumed
+    val onScrollControllerChange = actions.onScrollControllerChange
+    val onScrollHorizontally = actions.onScrollHorizontally
+    val onScrollProgressChange = actions.onScrollProgressChange
+    val onSelectAllItems = actions.onSelectAllItems
+    val onShowNotesPreview = actions.onShowNotesPreview
+    val onSortChange = actions.onSortChange
+    val onTreeColumnCenter = actions.onTreeColumnCenter
+    val onTreeDragChanged = actions.onTreeDragChanged
+    val onTreeShortcut = actions.onTreeShortcut
+    val pendingItemPaths = state.pendingItemPaths
+    val pinnedItemPaths = state.pinnedItemPaths
+    val requestFirstItemKeyboardFocus = state.requestFirstItemKeyboardFocus
+    val revealItemPath = state.revealItemPath
+    val rowAnchorScopeKey = state.rowAnchorScopeKey
+    val selectedFiles = state.selectedFiles
+    val selectedIndex = state.selectedIndex
+    val shape = state.shape
+    val shouldRequestKeyboardFocus = state.shouldRequestKeyboardFocus
+    val treeIndex = state.treeIndex
+
     val listState = rememberLazyListState()
     var isMouseInsideColumn by remember(columnData.path) { mutableStateOf(false) }
     val focusRequester = remember(columnData.path) { FocusRequester() }

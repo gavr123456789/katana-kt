@@ -36,6 +36,8 @@ import androidx.compose.ui.unit.dp
 import com.github.gavr123456789.katana.models.*
 import com.github.gavr123456789.katana.ui.UiDimensions
 import com.github.gavr123456789.katana.ui.components.DirectoryColumn
+import com.github.gavr123456789.katana.ui.components.DirectoryColumnActions
+import com.github.gavr123456789.katana.ui.components.DirectoryColumnState
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -406,88 +408,92 @@ fun GraphFinderView(
                             )
                         } else if (directoryNode != null) {
                             DirectoryColumn(
-                                columnData = directoryNode.columnData,
-                                fileSystemProvider = fileSystemProvider,
-                                cachedRecursiveDirectorySizes = cachedRecursiveDirectorySizes,
-                                onRecursiveDirectorySizesCalculated = onRecursiveDirectorySizesCalculated,
-                                columnTitle = fileSystemProvider.displayNameWithHomeAlias(directoryNode.path),
-                                selectedIndex = directoryNode.selectedIndex,
-                                selectedFiles = selectedFiles,
-                                isSelectionSuppressed = false,
-                                isSortBarVisible = sortBarNode == layoutNode.treeId to layoutNode.nodeKey,
-                                isTargetSelected = targetNode == layoutNode.treeId to layoutNode.nodeKey,
-                                dimensions = dimensions,
-                                shape = cardShape,
-                                shouldRequestKeyboardFocus = requestedFocusNode == layoutNode.treeId to layoutNode.nodeKey,
-                                requestFirstItemKeyboardFocus = requestedFocusFirstItem,
-                                onKeyboardFocusRequestConsumed = onKeyboardFocusRequestConsumed,
-                                onKeyboardFocusGained = {
-                                    onKeyboardFocusGained(layoutNode.treeId, layoutNode.nodeKey, directoryNode.path)
-                                },
-                                onKeyboardFocusLeft = {},
-                                onKeyboardFocusedItemChanged = {},
-                                onKeyboardNavigateRight = { false },
-                                fileShortcutsEnabled = fileShortcutsEnabled,
-                                onFileShortcut = onFileShortcut,
-                                onTreeShortcut = onTreeShortcut,
-                                onItemClick = { _, item, fromKeyboard ->
-                                    onOpenChild(layoutNode.treeId, layoutNode.nodeKey, item, fromKeyboard)
-                                },
-                                onItemSelectionClick = onSelectionClick,
-                                onItemRightClick = onRightClick,
-                                onItemMiddleClick = { item ->
-                                    if (item.isDirectory) {
-                                        onOpenChild(layoutNode.treeId, layoutNode.nodeKey, item, false)
-                                    }
-                                },
-                                onItemDoubleClick = {},
-                                onActivateDirectory = { onActivateNode(layoutNode.treeId, layoutNode.nodeKey) },
-                                onSelectAllItems = onSelectAll,
-                                onClearSelection = onClearSelection,
-                                onHeaderClick = { onActivateNode(layoutNode.treeId, layoutNode.nodeKey) },
-                                onHeaderRightClick = {
-                                    onToggleSortBar(layoutNode.treeId, layoutNode.nodeKey)
-                                },
-                                treeIndex = treeIndex,
-                                isTreeRoot = directoryNode.parentKey == null,
-                                onTreeColumnCenter = { _, _ -> },
-                                onTreeDragChanged = { _, _, _ -> },
-                                onCopyColumn = {},
-                                onOpenTerminal = { onOpenTerminal(layoutNode.treeId, layoutNode.nodeKey) },
-                                onOpenNativeTerminal = { onOpenNativeTerminal(directoryNode.path) },
-                                onCloseColumn = { onCloseNode(layoutNode.treeId, layoutNode.nodeKey) },
-                                canCloseTree = directoryNode.parentKey != null || state.navigationTrees.size > 1,
-                                onSortChange = { sortType ->
-                                    onSortChange(layoutNode.treeId, layoutNode.nodeKey, sortType)
-                                },
-                                collapsedGroupTitles = collapsedGroupTitles[directoryNode.path].orEmpty(),
-                                pinnedItemPaths = pinnedPathsByDirectory[directoryNode.path].orEmpty(),
-                                onCollapsedGroupTitlesChange = { titles ->
-                                    onCollapsedGroupTitlesChange(directoryNode.path, titles)
-                                },
-                                onScrollHorizontally = {},
-                                graphChildPaths = directoryNode.childKeys.mapNotNull { childKey ->
+                                state = DirectoryColumnState(
+                                    columnData = directoryNode.columnData,
+                                    fileSystemProvider = fileSystemProvider,
+                                    cachedRecursiveDirectorySizes = cachedRecursiveDirectorySizes,
+                                    columnTitle = fileSystemProvider.displayNameWithHomeAlias(directoryNode.path),
+                                    selectedIndex = directoryNode.selectedIndex,
+                                    selectedFiles = selectedFiles,
+                                    isSelectionSuppressed = false,
+                                    isSortBarVisible = sortBarNode == layoutNode.treeId to layoutNode.nodeKey,
+                                    isTargetSelected = targetNode == layoutNode.treeId to layoutNode.nodeKey,
+                                    dimensions = dimensions,
+                                    shape = cardShape,
+                                    shouldRequestKeyboardFocus = requestedFocusNode == layoutNode.treeId to layoutNode.nodeKey,
+                                    requestFirstItemKeyboardFocus = requestedFocusFirstItem,
+                                    fileShortcutsEnabled = fileShortcutsEnabled,
+                                    treeIndex = treeIndex,
+                                    isTreeRoot = directoryNode.parentKey == null,
+                                    canCloseTree = directoryNode.parentKey != null || state.navigationTrees.size > 1,
+                                    collapsedGroupTitles = collapsedGroupTitles[directoryNode.path].orEmpty(),
+                                    pinnedItemPaths = pinnedPathsByDirectory[directoryNode.path].orEmpty(),
+                                    graphChildPaths = directoryNode.childKeys.mapNotNull { childKey ->
                                     tree.graph.node(childKey)?.path
                                 }.toSet(),
-                                graphChildColors = directoryNode.childKeys.mapIndexedNotNull { index, childKey ->
+                                    graphChildColors = directoryNode.childKeys.mapIndexedNotNull { index, childKey ->
                                     tree.graph.node(childKey)?.let { child ->
                                         child.path to edgeColors[index.mod(edgeColors.size)]
                                     }
                                 }.toMap(),
-                                onOpenGraphChild = { item ->
+                                    rowAnchorScopeKey = scopeKey,
+                                    isTreeDragEnabled = false
+                                ),
+                                actions = object : DirectoryColumnActions {
+                                    override val onRecursiveDirectorySizesCalculated: (Map<String, Long>) -> Unit = onRecursiveDirectorySizesCalculated
+                                    override val onKeyboardFocusRequestConsumed: () -> Unit = onKeyboardFocusRequestConsumed
+                                    override val onKeyboardFocusGained: () -> Unit = onKeyboardFocusGained@{
+                                    onKeyboardFocusGained(layoutNode.treeId, layoutNode.nodeKey, directoryNode.path)
+                                }
+                                    override val onKeyboardFocusLeft: () -> Unit = onKeyboardFocusLeft@{}
+                                    override val onKeyboardFocusedItemChanged: (FileSystemItem?) -> Unit = onKeyboardFocusedItemChanged@{}
+                                    override val onKeyboardNavigateRight: (FileSystemItem) -> Boolean = onKeyboardNavigateRight@{ false }
+                                    override val onFileShortcut: (FileKeyboardCommand) -> Unit = onFileShortcut
+                                    override val onTreeShortcut: (Int) -> Boolean = onTreeShortcut
+                                    override val onItemClick: (Int, FileSystemItem, Boolean) -> Unit = onItemClick@{ _, item, fromKeyboard ->
+                                    onOpenChild(layoutNode.treeId, layoutNode.nodeKey, item, fromKeyboard)
+                                }
+                                    override val onItemSelectionClick: (FileSystemItem, Boolean, Boolean) -> Unit = onSelectionClick
+                                    override val onItemRightClick: (FileSystemItem) -> Unit = onRightClick
+                                    override val onItemMiddleClick: (FileSystemItem) -> Unit = onItemMiddleClick@{ item ->
+                                    if (item.isDirectory) {
+                                        onOpenChild(layoutNode.treeId, layoutNode.nodeKey, item, false)
+                                    }
+                                }
+                                    override val onItemDoubleClick: (FileSystemItem) -> Unit = onItemDoubleClick@{}
+                                    override val onActivateDirectory: () -> Unit = onActivateDirectory@{ onActivateNode(layoutNode.treeId, layoutNode.nodeKey) }
+                                    override val onSelectAllItems: (List<String>) -> Unit = onSelectAll
+                                    override val onClearSelection: () -> Unit = onClearSelection
+                                    override val onHeaderClick: () -> Unit = onHeaderClick@{ onActivateNode(layoutNode.treeId, layoutNode.nodeKey) }
+                                    override val onHeaderRightClick: () -> Unit = onHeaderRightClick@{
+                                    onToggleSortBar(layoutNode.treeId, layoutNode.nodeKey)
+                                }
+                                    override val onTreeColumnCenter: (Int, Float) -> Unit = onTreeColumnCenter@{ _, _ -> }
+                                    override val onTreeDragChanged: (Int, Float, Boolean) -> Unit = onTreeDragChanged@{ _, _, _ -> }
+                                    override val onCopyColumn: (NavigationTreeDuplicatePlacement) -> Unit = onCopyColumn@{}
+                                    override val onOpenTerminal: () -> Unit = onOpenTerminal@{ onOpenTerminal(layoutNode.treeId, layoutNode.nodeKey) }
+                                    override val onOpenNativeTerminal: () -> Unit = onOpenNativeTerminal@{ onOpenNativeTerminal(directoryNode.path) }
+                                    override val onCloseColumn: () -> Unit = onCloseColumn@{ onCloseNode(layoutNode.treeId, layoutNode.nodeKey) }
+                                    override val onSortChange: (SortType) -> Unit = onSortChange@{ sortType ->
+                                    onSortChange(layoutNode.treeId, layoutNode.nodeKey, sortType)
+                                }
+                                    override val onCollapsedGroupTitlesChange: (Set<String>) -> Unit = onCollapsedGroupTitlesChange@{ titles ->
+                                    onCollapsedGroupTitlesChange(directoryNode.path, titles)
+                                }
+                                    override val onScrollHorizontally: (Float) -> Unit = onScrollHorizontally@{}
+                                    override val onOpenGraphChild: ((FileSystemItem) -> Unit)? = onOpenGraphChild@{ item ->
                                     onOpenChild(layoutNode.treeId, layoutNode.nodeKey, item, false)
-                                },
-                                rowAnchorScopeKey = scopeKey,
-                                onGraphRowAnchorChange = { scope, itemPath, offset ->
+                                }
+                                    override val onGraphRowAnchorChange: ((String, String, Offset) -> Unit)? = onGraphRowAnchorChange@{ scope, itemPath, offset ->
                                     if (scope == scopeKey) {
                                         anchorToContent(offset)?.let { anchor ->
                                             rowAnchors["$scope:$itemPath"] = anchor
                                         }
                                     }
-                                },
-                                isTreeDragEnabled = false,
-                                onColumnHoverChange = { hovered ->
+                                }
+                                    override val onColumnHoverChange: ((Boolean) -> Unit)? = onColumnHoverChange@{ hovered ->
                                     if (hovered) hoveredNodes[scopeKey] = true else hoveredNodes.remove(scopeKey)
+                                }
                                 }
                             )
                         }
