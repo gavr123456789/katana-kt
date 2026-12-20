@@ -120,83 +120,61 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
     actual fun execute(
         plan: FileOperationPlan,
         onProgress: (FileOperationProgress) -> Unit
-    ): FileOperationResult {
-        if (plan.validationErrors.isNotEmpty()) {
-            return failedResult(plan.operation.name, plan.validationErrors)
-        }
-        if (plan.conflicts.isNotEmpty() && plan.conflictPolicy == ConflictPolicy.ASK) {
-            return failedResult(plan.operation.name, listOf("Name conflicts require a resolution policy"))
-        }
+    ): FileOperationResult = executeFileOperationPlan(
+        plan = plan,
+        onProgress = onProgress,
+        prepareStep = ::prepareOperationStep,
+        executeStep = ::executeOperationStep
+    )
 
-        var successful = 0
-        var failed = 0
-        var skipped = 0
-        val failures = mutableListOf<FileOperationFailure>()
-        val warnings = mutableListOf<String>()
-        val mappings = linkedMapOf<String, String>()
-        val affectedDirectories = linkedSetOf<String>()
-
-        val totalSteps = plan.steps.size
-        plan.steps.forEachIndexed { stepIndex, step ->
-            if (stepIndex > 0) {
-                onProgress(FileOperationProgress(stepIndex, totalSteps))
-            }
-            val source = normalize(step.source)
-            source.parent?.let { affectedDirectories += it.toString() }
-            step.destination?.let(::normalize)?.parent?.let { affectedDirectories += it.toString() }
-
-            if (step.conflict && plan.conflictPolicy == ConflictPolicy.SKIP) {
-                skipped++
-                return@forEachIndexed
-            }
-
-            if (step.skipReason != null) {
-                if (step.isFailure) {
-                    failed++
-                    failures += FileOperationFailure(step.source, step.skipReason)
-                } else {
-                    skipped++
-                }
-                return@forEachIndexed
-            }
-
-            val outcome = when (plan.operation) {
-                FileOperation.DELETE -> moveToTrash(source)
-                FileOperation.COPY -> transfer(
-                    source = source,
-                    destination = normalize(requireNotNull(step.destination)),
-                    move = false,
-                    replaceExisting = step.conflict && plan.conflictPolicy == ConflictPolicy.REPLACE
-                )
-                FileOperation.MOVE -> transfer(
-                    source = source,
-                    destination = normalize(requireNotNull(step.destination)),
-                    move = true,
-                    replaceExisting = step.conflict && plan.conflictPolicy == ConflictPolicy.REPLACE
-                )
-            }
-
-            if (outcome.error == null) {
-                successful++
-                warnings += outcome.warnings
-                outcome.destination?.let { mappings[source.toString()] = it.toString() }
+    private fun prepareOperationStep(
+        plan: FileOperationPlan,
+        step: FileOperationStep
+    ): PreparedFileOperationStep {
+        val source = normalize(step.source)
+        val destination = step.destination?.let(::normalize)
+        return PreparedFileOperationStep(
+            source = source.toString(),
+            destination = destination?.toString(),
+            conflict = step.conflict,
+            affectedDirectories = listOfNotNull(
+                source.parent?.toString(),
+                destination?.parent?.toString()
+            ),
+            error = if (plan.operation != FileOperation.DELETE && destination == null) {
+                "Destination is missing for: ${step.source}"
             } else {
-                failed++
-                failures += FileOperationFailure(step.source, outcome.error)
+                null
             }
+        )
+    }
+
+    private fun executeOperationStep(
+        plan: FileOperationPlan,
+        prepared: PreparedFileOperationStep
+    ): ExecutedFileOperationStep {
+        val source = normalize(requireNotNull(prepared.source))
+        val outcome = when (plan.operation) {
+            FileOperation.DELETE -> moveToTrash(source)
+            FileOperation.COPY -> transfer(
+                source = source,
+                destination = normalize(requireNotNull(prepared.destination)),
+                move = false,
+                replaceExisting = prepared.conflict && plan.conflictPolicy == ConflictPolicy.REPLACE
+            )
+            FileOperation.MOVE -> transfer(
+                source = source,
+                destination = normalize(requireNotNull(prepared.destination)),
+                move = true,
+                replaceExisting = prepared.conflict && plan.conflictPolicy == ConflictPolicy.REPLACE
+            )
         }
-
-        onProgress(FileOperationProgress(totalSteps, totalSteps))
-
-        return FileOperationResult(
-            operation = plan.operation.name,
-            successful = successful,
-            failed = failed,
-            skipped = skipped,
-            failures = failures,
-            warnings = warnings,
-            pathMappings = mappings,
-            affectedDirectories = affectedDirectories
+        return ExecutedFileOperationStep(
+            error = outcome.error,
+            warnings = outcome.warnings,
+            pathMapping = outcome.destination?.let { destination ->
+                requireNotNull(prepared.source) to destination.toString()
+            }
         )
     }
 

@@ -113,69 +113,52 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
     actual fun execute(
         plan: FileOperationPlan,
         onProgress: (FileOperationProgress) -> Unit
-    ): FileOperationResult {
-        if (plan.validationErrors.isNotEmpty()) return failed(plan.operation.name, plan.validationErrors)
-        if (plan.conflicts.isNotEmpty() && plan.conflictPolicy == ConflictPolicy.ASK) {
-            return failed(plan.operation.name, listOf("Name conflicts require a resolution policy"))
+    ): FileOperationResult = executeFileOperationPlan(
+        plan = plan,
+        onProgress = onProgress,
+        prepareStep = ::prepareOperationStep,
+        executeStep = ::executeOperationStep
+    )
+
+    private fun prepareOperationStep(
+        plan: FileOperationPlan,
+        step: FileOperationStep
+    ): PreparedFileOperationStep = PreparedFileOperationStep(
+        source = step.source,
+        destination = step.destination,
+        conflict = step.conflict,
+        affectedDirectories = listOfNotNull(
+            parentPath(step.source).takeIf(String::isNotEmpty),
+            step.destination?.let(::parentPath)?.takeIf(String::isNotEmpty)
+        ),
+        error = if (plan.operation != FileOperation.DELETE && step.destination == null) {
+            "Destination is missing for: ${step.source}"
+        } else {
+            null
         }
+    )
 
-        var successful = 0
-        var failed = 0
-        var skipped = 0
-        val failures = mutableListOf<FileOperationFailure>()
-        val warnings = mutableListOf<String>()
-        val mappings = linkedMapOf<String, String>()
-        val affected = linkedSetOf<String>()
-
-        val totalSteps = plan.steps.size
-        plan.steps.forEachIndexed { stepIndex, step ->
-            if (stepIndex > 0) {
-                onProgress(FileOperationProgress(stepIndex, totalSteps))
-            }
-            parentPath(step.source).takeIf(String::isNotEmpty)?.let(affected::add)
-            step.destination?.let(::parentPath)?.takeIf(String::isNotEmpty)?.let(affected::add)
-            if (step.conflict && plan.conflictPolicy == ConflictPolicy.SKIP) {
-                skipped++
-                return@forEachIndexed
-            }
-            if (step.skipReason != null) {
-                if (step.isFailure) {
-                    failed++
-                    failures += FileOperationFailure(step.source, step.skipReason)
-                } else skipped++
-                return@forEachIndexed
-            }
-
-            val outcome = when (plan.operation) {
-                FileOperation.DELETE -> moveToTrash(step.source)
-                FileOperation.COPY, FileOperation.MOVE -> transfer(
-                    source = step.source,
-                    destination = requireNotNull(step.destination),
-                    move = plan.operation == FileOperation.MOVE,
-                    replaceExisting = step.conflict && plan.conflictPolicy == ConflictPolicy.REPLACE
-                )
-            }
-            if (outcome.error == null) {
-                successful++
-                warnings += outcome.warnings
-                if (plan.operation != FileOperation.DELETE) mappings[step.source] = requireNotNull(step.destination)
+    private fun executeOperationStep(
+        plan: FileOperationPlan,
+        prepared: PreparedFileOperationStep
+    ): ExecutedFileOperationStep {
+        val outcome = when (plan.operation) {
+            FileOperation.DELETE -> moveToTrash(requireNotNull(prepared.source))
+            FileOperation.COPY, FileOperation.MOVE -> transfer(
+                source = requireNotNull(prepared.source),
+                destination = requireNotNull(prepared.destination),
+                move = plan.operation == FileOperation.MOVE,
+                replaceExisting = prepared.conflict && plan.conflictPolicy == ConflictPolicy.REPLACE
+            )
+        }
+        return ExecutedFileOperationStep(
+            error = outcome.error,
+            warnings = outcome.warnings,
+            pathMapping = if (outcome.error == null && plan.operation != FileOperation.DELETE) {
+                prepared.destination?.let { destination -> requireNotNull(prepared.source) to destination }
             } else {
-                warnings += outcome.warnings
-                failed++
-                failures += FileOperationFailure(step.source, outcome.error)
+                null
             }
-        }
-        onProgress(FileOperationProgress(totalSteps, totalSteps))
-
-        return FileOperationResult(
-            operation = plan.operation.name,
-            successful = successful,
-            failed = failed,
-            skipped = skipped,
-            failures = failures,
-            warnings = warnings,
-            pathMappings = mappings,
-            affectedDirectories = affected
         )
     }
 

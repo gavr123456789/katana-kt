@@ -201,100 +201,65 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
     actual fun execute(
         plan: FileOperationPlan,
         onProgress: (FileOperationProgress) -> Unit
-    ): FileOperationResult {
-        if (plan.operation != FileOperation.COPY &&
-            plan.operation != FileOperation.MOVE &&
-            plan.operation != FileOperation.DELETE
-        ) {
-            return unsupported(plan.operation.name)
+    ): FileOperationResult = executeFileOperationPlan(
+        plan = plan,
+        onProgress = onProgress,
+        prepareStep = ::prepareOperationStep,
+        executeStep = ::executeOperationStep,
+        isOperationSupported = { operation ->
+            operation == FileOperation.COPY ||
+                operation == FileOperation.MOVE ||
+                operation == FileOperation.DELETE
         }
-        if (plan.validationErrors.isNotEmpty()) {
-            return failed(plan.operation.name, plan.validationErrors)
+    )
+
+    private fun prepareOperationStep(
+        plan: FileOperationPlan,
+        step: FileOperationStep
+    ): PreparedFileOperationStep {
+        val source = normalizeAbsolutePath(step.source)
+        val destination = step.destination?.let(::normalizeAbsolutePath)
+        val error = when {
+            source == null || (plan.operation != FileOperation.DELETE && destination == null) ->
+                "Invalid transfer path"
+            plan.operation != FileOperation.DELETE && isAppTrashPath(source) ->
+                "App-trash paths cannot be copied or moved directly"
+            plan.operation != FileOperation.DELETE && destination?.let(::isInsideAppTrash) == true ->
+                "App trash cannot be a transfer destination"
+            else -> null
         }
-        if (plan.conflicts.isNotEmpty() && plan.conflictPolicy == ConflictPolicy.ASK) {
-            return failed(plan.operation.name, listOf("Name conflicts require a resolution policy"))
+        return PreparedFileOperationStep(
+            source = source,
+            destination = destination,
+            conflict = step.conflict,
+            affectedDirectories = listOfNotNull(
+                source?.let(::parentPath),
+                destination?.let(::parentPath)
+            ),
+            error = error
+        )
+    }
+
+    private fun executeOperationStep(
+        plan: FileOperationPlan,
+        prepared: PreparedFileOperationStep
+    ): ExecutedFileOperationStep {
+        val source = requireNotNull(prepared.source)
+        val outcome = if (plan.operation == FileOperation.DELETE) {
+            moveToTrash(source)
+        } else {
+            transfer(
+                source = source,
+                destination = requireNotNull(prepared.destination),
+                move = plan.operation == FileOperation.MOVE,
+                conflictPolicy = plan.conflictPolicy
+            )
         }
-
-        var successful = 0
-        var failedCount = 0
-        var skipped = 0
-        val failures = mutableListOf<FileOperationFailure>()
-        val warnings = mutableListOf<String>()
-        val mappings = linkedMapOf<String, String>()
-        val affectedDirectories = linkedSetOf<String>()
-
-        val totalSteps = plan.steps.size
-        plan.steps.forEachIndexed { stepIndex, step ->
-            if (stepIndex > 0) {
-                onProgress(FileOperationProgress(stepIndex, totalSteps))
-            }
-            val source = normalizeAbsolutePath(step.source)
-            val destination = step.destination?.let(::normalizeAbsolutePath)
-            source?.let { affectedDirectories += parentPath(it) }
-            destination?.let { affectedDirectories += parentPath(it) }
-
-            if (step.conflict && plan.conflictPolicy == ConflictPolicy.SKIP) {
-                skipped++
-                return@forEachIndexed
-            }
-            if (step.skipReason != null) {
-                if (step.isFailure) {
-                    failedCount++
-                    failures += FileOperationFailure(step.source, step.skipReason)
-                } else {
-                    skipped++
-                }
-                return@forEachIndexed
-            }
-            if (source == null || (plan.operation != FileOperation.DELETE && destination == null)) {
-                failedCount++
-                failures += FileOperationFailure(step.source, "Invalid transfer path")
-                return@forEachIndexed
-            }
-            if (plan.operation != FileOperation.DELETE && isAppTrashPath(source)) {
-                failedCount++
-                failures += FileOperationFailure(step.source, "App-trash paths cannot be copied or moved directly")
-                return@forEachIndexed
-            }
-            if (plan.operation != FileOperation.DELETE && destination?.let(::isInsideAppTrash) == true) {
-                failedCount++
-                failures += FileOperationFailure(step.source, "App trash cannot be a transfer destination")
-                return@forEachIndexed
-            }
-
-            val outcome = if (plan.operation == FileOperation.DELETE) {
-                moveToTrash(source)
-            } else {
-                transfer(
-                    source = source,
-                    destination = requireNotNull(destination),
-                    move = plan.operation == FileOperation.MOVE,
-                    conflictPolicy = plan.conflictPolicy
-                )
-            }
-            warnings += outcome.warnings
-            if (outcome.error != null) {
-                failedCount++
-                failures += FileOperationFailure(step.source, outcome.error)
-            } else if (outcome.skipped) {
-                skipped++
-            } else {
-                successful++
-                outcome.destination?.let { mappings[source] = it }
-            }
-        }
-
-        onProgress(FileOperationProgress(totalSteps, totalSteps))
-
-        return FileOperationResult(
-            operation = plan.operation.name,
-            successful = successful,
-            failed = failedCount,
-            skipped = skipped,
-            failures = failures,
-            warnings = warnings,
-            pathMappings = mappings,
-            affectedDirectories = affectedDirectories
+        return ExecutedFileOperationStep(
+            error = outcome.error,
+            skipped = outcome.skipped,
+            warnings = outcome.warnings,
+            pathMapping = outcome.destination?.let { destination -> source to destination }
         )
     }
 
@@ -1083,9 +1048,4 @@ actual class FileOperationService actual constructor(trashDirectory: String?) {
         warnings = warnings
     )
 
-    private fun unsupported(operation: String) = FileOperationResult(
-        operation = operation,
-        failed = 1,
-        failures = listOf(FileOperationFailure(message = "Safe file operations are not implemented for iOS"))
-    )
 }

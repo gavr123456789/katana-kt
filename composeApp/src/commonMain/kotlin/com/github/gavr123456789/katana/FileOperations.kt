@@ -135,6 +135,120 @@ fun topLevelFilePaths(paths: List<String>): List<String> {
     }
 }
 
+internal data class PreparedFileOperationStep(
+    val source: String?,
+    val destination: String?,
+    val conflict: Boolean = false,
+    val affectedDirectories: List<String> = emptyList(),
+    val error: String? = null
+)
+
+internal data class ExecutedFileOperationStep(
+    val error: String? = null,
+    val skipped: Boolean = false,
+    val warnings: List<String> = emptyList(),
+    val pathMapping: Pair<String, String>? = null
+)
+
+internal fun failedFileOperationResult(
+    operation: String,
+    messages: List<String>
+): FileOperationResult = FileOperationResult(
+    operation = operation,
+    failed = messages.size.coerceAtLeast(1),
+    failures = messages.map { FileOperationFailure(message = it) }
+)
+
+internal fun executeFileOperationPlan(
+    plan: FileOperationPlan,
+    onProgress: (FileOperationProgress) -> Unit,
+    prepareStep: (FileOperationPlan, FileOperationStep) -> PreparedFileOperationStep,
+    executeStep: (FileOperationPlan, PreparedFileOperationStep) -> ExecutedFileOperationStep,
+    isOperationSupported: (FileOperation) -> Boolean = { operation ->
+        operation == FileOperation.COPY ||
+            operation == FileOperation.MOVE ||
+            operation == FileOperation.DELETE
+    }
+): FileOperationResult {
+    if (!isOperationSupported(plan.operation)) {
+        return failedFileOperationResult(
+            plan.operation.name,
+            listOf("Safe file operations are not implemented for iOS")
+        )
+    }
+    if (plan.validationErrors.isNotEmpty()) {
+        return failedFileOperationResult(plan.operation.name, plan.validationErrors)
+    }
+    if (plan.conflicts.isNotEmpty() && plan.conflictPolicy == ConflictPolicy.ASK) {
+        return failedFileOperationResult(
+            plan.operation.name,
+            listOf("Name conflicts require a resolution policy")
+        )
+    }
+
+    var successful = 0
+    var failed = 0
+    var skipped = 0
+    val failures = mutableListOf<FileOperationFailure>()
+    val warnings = mutableListOf<String>()
+    val mappings = linkedMapOf<String, String>()
+    val affectedDirectories = linkedSetOf<String>()
+
+    val totalSteps = plan.steps.size
+    plan.steps.forEachIndexed { stepIndex, step ->
+        if (stepIndex > 0) {
+            onProgress(FileOperationProgress(stepIndex, totalSteps))
+        }
+
+        val prepared = prepareStep(plan, step)
+        affectedDirectories += prepared.affectedDirectories
+
+        if (step.conflict && plan.conflictPolicy == ConflictPolicy.SKIP) {
+            skipped++
+            return@forEachIndexed
+        }
+        if (step.skipReason != null) {
+            if (step.isFailure) {
+                failed++
+                failures += FileOperationFailure(step.source, step.skipReason)
+            } else {
+                skipped++
+            }
+            return@forEachIndexed
+        }
+        if (prepared.error != null) {
+            failed++
+            failures += FileOperationFailure(step.source, prepared.error)
+            return@forEachIndexed
+        }
+
+        val outcome = executeStep(plan, prepared)
+        warnings += outcome.warnings
+        if (outcome.error != null) {
+            failed++
+            failures += FileOperationFailure(step.source, outcome.error)
+        } else if (outcome.skipped) {
+            skipped++
+        } else {
+            successful++
+            outcome.pathMapping?.let { (source, destination) -> mappings[source] = destination }
+        }
+    }
+
+    onProgress(FileOperationProgress(totalSteps, totalSteps))
+
+    return FileOperationResult(
+        operation = plan.operation.name,
+        successful = successful,
+        failed = failed,
+        skipped = skipped,
+        failures = failures,
+        warnings = warnings,
+        pathMappings = mappings,
+        affectedDirectories = affectedDirectories
+    )
+}
+
 expect class FileOperationService(trashDirectory: String? = null) {
     val supportsArchiveExtraction: Boolean
     val supportsArchiveCreation: Boolean
