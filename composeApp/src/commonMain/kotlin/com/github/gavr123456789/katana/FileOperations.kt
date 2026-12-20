@@ -89,10 +89,11 @@ fun remapFilePath(path: String, mappings: Map<String, String>): String {
 }
 
 fun isPathAtOrBelow(path: String, parent: String): Boolean {
-    if (path == parent) return true
-    val separator = if ('\\' in parent && '/' !in parent) '\\' else '/'
-    val prefix = if (parent.endsWith(separator)) parent else "$parent$separator"
-    return path.startsWith(prefix)
+    val normalizedPath = path.replace('\\', '/')
+    val normalizedParent = parent.replace('\\', '/')
+    if (normalizedPath == normalizedParent) return true
+    val prefix = if (normalizedParent.endsWith('/')) normalizedParent else "$normalizedParent/"
+    return normalizedPath.startsWith(prefix)
 }
 
 internal fun nextAvailableCopyName(

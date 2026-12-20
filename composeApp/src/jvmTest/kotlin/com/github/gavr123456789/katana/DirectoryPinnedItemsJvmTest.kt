@@ -97,6 +97,15 @@ class DirectoryPinnedItemsJvmTest {
     }
 
     @Test
+    fun remapSupportsMixedWindowsSeparators() {
+        val pins = mapOf("C:\\work" to listOf("C:/work/a.txt"))
+
+        val next = remapDirectoryPinnedItems(pins, mapOf("C:\\work" to "C:\\docs"))
+
+        assertEquals(mapOf("C:\\docs" to listOf("C:/docs/a.txt")), next)
+    }
+
+    @Test
     fun remapKeepsPinWhenItemIsRenamed() {
         val pins = mapOf("/work" to listOf("/work/a.txt"))
 

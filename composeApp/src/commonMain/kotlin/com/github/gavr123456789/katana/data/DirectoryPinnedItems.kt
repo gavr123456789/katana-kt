@@ -4,6 +4,7 @@ import com.github.gavr123456789.katana.models.ColumnData
 import com.github.gavr123456789.katana.models.FileSystemItem
 import com.github.gavr123456789.katana.models.SortOrder
 import com.github.gavr123456789.katana.models.SortType
+import com.github.gavr123456789.katana.normalizeDirectoryListingPath
 import com.github.gavr123456789.katana.remapFilePath
 import com.github.gavr123456789.katana.utils.getParentPath
 import com.github.gavr123456789.katana.utils.sortItems
@@ -65,10 +66,8 @@ fun remapDirectoryPinnedItems(
     return normalizeDirectoryPinnedItems(merged.mapValues { (_, pins) -> pins })
 }
 
-private fun isItemInDirectory(itemPath: String, directoryPath: String): Boolean {
-    val parent = getParentPath(itemPath)
-    return parent == directoryPath || parent == directoryPath.removeSuffix("/")
-}
+private fun isItemInDirectory(itemPath: String, directoryPath: String): Boolean =
+    normalizeDirectoryListingPath(getParentPath(itemPath)) == normalizeDirectoryListingPath(directoryPath)
 
 // moves pinned items to the top while keeping the sorted order inside both parts
 fun applyDirectoryPinnedItems(
