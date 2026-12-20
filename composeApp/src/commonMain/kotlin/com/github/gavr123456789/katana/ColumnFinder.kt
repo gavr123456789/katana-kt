@@ -120,6 +120,14 @@ private data class KeyboardPreviewState(
     val structuredTarget: KeyboardStructuredPreviewTarget?
 )
 
+private data class GraphUiState(
+    val navigationMode: FinderNavigationMode,
+    val sortBarNode: Pair<Long, String>?,
+    val targetNode: Pair<Long, String>?,
+    val requestedFocusNode: Pair<Long, String>?,
+    val requestedFocusFirstItem: Boolean
+)
+
 private data class WorkspaceSnapshot(
     val state: FinderState,
     val columnWidthOverrides: Map<String, Float>,
@@ -148,11 +156,7 @@ private data class WorkspaceSnapshot(
     val columnStripRightInWindow: Float,
     val directoryScrollProgress: Map<String, ColumnScrollIndicator>,
     val directoryScrollControllers: Map<String, (Float) -> Unit>,
-    val navigationMode: FinderNavigationMode,
-    val graphSortBarNode: Pair<Long, String>?,
-    val graphTargetNode: Pair<Long, String>?,
-    val graphRequestedFocusNode: Pair<Long, String>?,
-    val graphRequestedFocusFirstItem: Boolean
+    val graphUi: GraphUiState
 )
 
 private fun restoredColumnWidthOverrides(session: SessionState?): Map<String, Float> =
@@ -1742,6 +1746,22 @@ fun ColumnFinder(
         keyboardStructuredPreviewTarget = preview.structuredTarget
     }
 
+    fun captureGraphUiState(): GraphUiState = GraphUiState(
+        navigationMode = navigationMode,
+        sortBarNode = graphSortBarNode,
+        targetNode = graphTargetNode,
+        requestedFocusNode = graphRequestedFocusNode,
+        requestedFocusFirstItem = graphRequestedFocusFirstItem
+    )
+
+    fun applyGraphUiState(graph: GraphUiState) {
+        navigationMode = graph.navigationMode
+        graphSortBarNode = graph.sortBarNode
+        graphTargetNode = graph.targetNode
+        graphRequestedFocusNode = graph.requestedFocusNode
+        graphRequestedFocusFirstItem = graph.requestedFocusFirstItem
+    }
+
     fun captureWorkspaceSnapshot(): WorkspaceSnapshot {
         return WorkspaceSnapshot(
             state = state,
@@ -1771,11 +1791,7 @@ fun ColumnFinder(
             columnStripRightInWindow = columnStripRightInWindow,
             directoryScrollProgress = directoryScrollProgress,
             directoryScrollControllers = directoryScrollControllers,
-            navigationMode = navigationMode,
-            graphSortBarNode = graphSortBarNode,
-            graphTargetNode = graphTargetNode,
-            graphRequestedFocusNode = graphRequestedFocusNode,
-            graphRequestedFocusFirstItem = graphRequestedFocusFirstItem
+            graphUi = captureGraphUiState()
         )
     }
 
@@ -1807,11 +1823,7 @@ fun ColumnFinder(
         columnStripRightInWindow = snapshot.columnStripRightInWindow
         directoryScrollProgress = snapshot.directoryScrollProgress
         directoryScrollControllers = snapshot.directoryScrollControllers
-        navigationMode = snapshot.navigationMode
-        graphSortBarNode = snapshot.graphSortBarNode
-        graphTargetNode = snapshot.graphTargetNode
-        graphRequestedFocusNode = snapshot.graphRequestedFocusNode
-        graphRequestedFocusFirstItem = snapshot.graphRequestedFocusFirstItem
+        applyGraphUiState(snapshot.graphUi)
     }
 
     fun restoreWorkspace(workspaceId: String) {
