@@ -102,63 +102,6 @@ private enum class ScrollAxis {
     Vertical
 }
 
-private data class SelectionPanelState(
-    val selectedFiles: Set<String>,
-    val selectionAnchor: SelectionAnchor?,
-    val isActionBarVisible: Boolean,
-    val showSelectedFilesDialog: Boolean,
-    val selectionPanelBasePath: String,
-    val selectionPanelPendingPaths: Set<String>,
-    val selectionPanelItemPaths: Set<String>
-)
-
-private data class KeyboardPreviewState(
-    val folderTarget: KeyboardFolderPreviewTarget?,
-    val fileTarget: KeyboardFilePreviewTarget?,
-    val folderData: KeyboardFolderPreviewContent?,
-    val folderSortBarVisible: Boolean,
-    val structuredTarget: KeyboardStructuredPreviewTarget?
-)
-
-private data class GraphUiState(
-    val navigationMode: FinderNavigationMode,
-    val sortBarNode: Pair<Long, String>?,
-    val targetNode: Pair<Long, String>?,
-    val requestedFocusNode: Pair<Long, String>?,
-    val requestedFocusFirstItem: Boolean
-)
-
-private data class WorkspaceSnapshot(
-    val state: FinderState,
-    val columnWidthOverrides: Map<String, Float>,
-    val selectionPanel: SelectionPanelState,
-    val textEditorDrafts: Map<String, TextEditorDraft>,
-    val audioPlaybackPositions: Map<String, Long>,
-    val sortBarVisibleColumnIdentity: NavigationColumnIdentity?,
-    val imageToolBarVisibleColumnIdentity: NavigationColumnIdentity?,
-    val textEditorToolBarVisibleColumnIdentity: NavigationColumnIdentity?,
-    val expandedPreviewIdentity: NavigationColumnIdentity?,
-    val columnCollapseSnapshots: Map<String, NavigationTreeState>,
-    val selectedTargetColumnIdentity: NavigationColumnIdentity?,
-    val minimapScrollTarget: NavigationColumnIdentity?,
-    val requestedKeyboardFocusIdentity: NavigationColumnIdentity?,
-    val requestedKeyboardFocusFirstItem: Boolean,
-    val requestedKeyboardFocusPreviewIdentity: NavigationColumnIdentity?,
-    val requestedKeyboardFocusReaderStage: ReaderFocusStage?,
-    val focusedTreeId: Long?,
-    val initialDirectoryFocusRequested: Boolean,
-    val suppressedDirectorySelectionPath: String?,
-    val keyboardPreview: KeyboardPreviewState,
-    val requestedPreviewCloseScrollIdentity: NavigationColumnIdentity?,
-    val treeColumnCenters: Map<Int, Float>,
-    val activeTreeDrag: Pair<Int, Float>?,
-    val columnStripLeftInWindow: Float,
-    val columnStripRightInWindow: Float,
-    val directoryScrollProgress: Map<String, ColumnScrollIndicator>,
-    val directoryScrollControllers: Map<String, (Float) -> Unit>,
-    val graphUi: GraphUiState
-)
-
 private fun restoredColumnWidthOverrides(session: SessionState?): Map<String, Float> =
     session?.columns.orEmpty().mapNotNull { savedColumn ->
         val key = savedColumnWidthKey(savedColumn) ?: return@mapNotNull null
@@ -1206,6 +1149,36 @@ fun ColumnFinder(
                     terminalStates = state.terminalStates
                 )
             )
+        }
+        if (mappings.isNotEmpty()) {
+            columnCollapseSnapshots = syncColumnCollapseSnapshotsAfterPathChanges(
+                snapshots = columnCollapseSnapshots,
+                mappings = mappings,
+                directoryPinnedItems = settings.directoryPinnedItems,
+                listDirectory = directoryListingCache::listFiles
+            )
+        } else {
+            columnCollapseSnapshots = syncColumnCollapseSnapshotsAfterDirectoryChanges(
+                snapshots = columnCollapseSnapshots,
+                affectedDirectories = operationResult?.affectedDirectories.orEmpty(),
+                wrapState = state,
+                directorySortPreferences = settings.directorySortPreferences,
+                directoryPinnedItems = settings.directoryPinnedItems,
+                isDirectory = fileSystemProvider::isDirectory,
+                listDirectory = directoryListingCache::listFiles
+            )
+        }
+        if (workspaceSnapshots.isNotEmpty()) {
+            workspaceSnapshots = workspaceSnapshots.mapValues { (_, snapshot) ->
+                syncWorkspaceSnapshotAfterFileOperation(
+                    snapshot = snapshot,
+                    operationResult = operationResult,
+                    directorySortPreferences = settings.directorySortPreferences,
+                    directoryPinnedItems = settings.directoryPinnedItems,
+                    isDirectory = fileSystemProvider::isDirectory,
+                    listDirectory = directoryListingCache::listFiles
+                )
+            }
         }
         sortBarVisibleColumnIdentity = null
         imageToolBarVisibleColumnIdentity = null
